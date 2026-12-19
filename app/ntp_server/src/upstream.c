@@ -235,6 +235,18 @@ static void combine(void)
 	fb.disp_us = (uint32_t)MIN((llabs(offs[cnt - 1] - offs[0]) / 2 + best_dly / 2) / 1000 + 100,
 				   UINT32_MAX);
 	fb.updated_ms = k_uptime_get();
+	/* learn the upstream offset against GPS (mostly DSL path asymmetry, ~6 h average),
+	 * so that the fallback steers to GPS time rather than to the biased NTP time
+	 */
+	if (servo.last_pps_ms != 0 && k_uptime_get() - servo.last_pps_ms < 5000 &&
+	    servo.locked_n > 300U) {
+		if (!fb.have_bias) {
+			fb.bias_ns = fb.offset_ns;
+			fb.have_bias = true;
+		} else {
+			fb.bias_ns += (fb.offset_ns - fb.bias_ns) * POLL_S / 21600;
+		}
+	}
 	/* leap warning only when a majority of servers agree */
 	fb.leap = (ins * 2 > cnt) ? 1U : (del * 2 > cnt) ? 2U : 0U;
 }
@@ -243,32 +255,35 @@ static void steer(void)
 {
 	bool pps_lost = (servo.last_pps_ms == 0) ||
 			(k_uptime_get() - servo.last_pps_ms > PPS_LOST_MS);
+	int64_t off = fb.offset_ns - (fb.have_bias ? fb.bias_ns : 0);
 	double rate;
 
-	if (!pps_lost || fb.nservers < 2U) {
+	/* fallback only after the temperature-compensated holdover has run out */
+	if (!pps_lost || (servo.stepped && holdover_ok()) || fb.nservers < 2U) {
 		fb.active = false;
 		return;
 	}
 	if (!fb.active) {
 		fb_integ = servo.rate_ppb; /* continue from the last PPS-derived rate */
 		fb.active = true;
-		printk("upstream: PPS lost, NTP fallback active (rate %.1f ppb)\n", fb_integ);
+		printk("upstream: PPS lost and holdover expired, NTP fallback active (rate %.1f ppb, "
+		       "bias %lld us)\n", fb_integ, (long long)(fb.bias_ns / 1000));
 	}
-	if (!servo.stepped || llabs(fb.offset_ns) > STEP_NS) {
+	if (!servo.stepped || llabs(off) > STEP_NS) {
 		struct net_ptp_time t;
-		int64_t ns = ptp_ns() + fb.offset_ns;
+		int64_t ns = ptp_ns() + off;
 
 		t.second = (uint64_t)(ns / NSEC_PER_SEC);
 		t.nanosecond = (uint32_t)(ns % NSEC_PER_SEC);
 		ptp_clock_set(ptp, &t);
-		printk("upstream: STEP %+lld ns from NTP\n", (long long)fb.offset_ns);
+		printk("upstream: STEP %+lld ns from NTP\n", (long long)off);
 		for (int i = 0; i < nsrv; i++) {
 			srvs[i].n = 0U; /* old samples refer to the old clock */
 		}
 		return;
 	}
-	fb_integ += KI_F * (double)fb.offset_ns;
-	rate = fb_integ + KP_F * (double)fb.offset_ns;
+	fb_integ += KI_F * (double)off;
+	rate = fb_integ + KP_F * (double)off;
 	ptp_clock_rate_adjust(ptp, 1.0 + rate * 1e-9);
 	servo.rate_ppb = rate;
 }

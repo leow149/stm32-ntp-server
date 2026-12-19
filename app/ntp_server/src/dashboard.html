@@ -83,6 +83,7 @@ button:hover { border-color: var(--text2); }
     <div class="tile"><div class="k">Serving</div><div class="v" id="t-ref">–</div><div class="d" id="t-ref-d"></div></div>
     <div class="tile"><div class="k">PPS offset (last)</div><div class="v" id="t-err">–</div><div class="d" id="t-err-d"></div></div>
     <div class="tile"><div class="k">Frequency correction</div><div class="v" id="t-rate">–</div><div class="d" id="t-rate-d"></div></div>
+    <div class="tile"><div class="k">Holdover (no GPS)</div><div class="v" id="t-ho">–</div><div class="d" id="t-ho-d"></div></div>
     <div class="tile"><div class="k">GNSS</div><div class="v" id="t-gnss">–</div><div class="d" id="t-gnss-d"></div></div>
     <div class="tile"><div class="k">NTP load</div><div class="v" id="t-load">–</div><div class="d" id="t-load-d"></div></div>
     <div class="tile"><div class="k">Clients (15 min)</div><div class="v" id="t-cl">–</div><div class="d" id="t-cl-d"></div></div>
@@ -108,6 +109,21 @@ button:hover { border-color: var(--text2); }
       <div class="note">ppb applied to the PTP clock (crystal offset, inverted)</div>
       <div class="chart" id="c-rate"></div>
       <details><summary>Data (last 10 min)</summary><table id="d-rate"></table></details>
+    </div>
+  </div>
+
+  <div class="cols">
+    <div class="card">
+      <h2>Crystal frequency vs. die temperature</h2>
+      <div class="note">Dots: frequency correction per minute (24 h). Line: the learnt model used to steer the clock without GPS.</div>
+      <div class="chart" id="c-ft"></div>
+      <div class="legend" id="ft-legend"></div>
+    </div>
+    <div class="card">
+      <h2>Die temperature, 24 h</h2>
+      <div class="note">°C, STM32 sensor (proxy for the crystal on the ST-LINK part of the board)</div>
+      <div class="chart" id="c-temp"></div>
+      <details><summary>Data (last 10 min)</summary><table id="d-temp"></table></details>
     </div>
   </div>
 
@@ -158,7 +174,7 @@ button:hover { border-color: var(--text2); }
     <h2>Details</h2>
     <table><tbody id="det"></tbody></table>
   </div>
-  <footer><a href="/metrics">/metrics</a> · <a href="/status.json">/status.json</a> · <a href="/history.json">/history.json</a> · <a href="/sky.json">/sky.json</a></footer>
+  <footer><a href="/metrics">/metrics</a> · <a href="/status.json">/status.json</a> · <a href="/history.json">/history.json</a> · <a href="/sky.json">/sky.json</a> · <a href="/log">/log</a></footer>
 </main>
 <script>
 "use strict";
@@ -276,6 +292,51 @@ function drawHist() {
   lineChart($("c-cno"), mx, cno, {label: "Mean C/N0 of used satellites", minSpan: 10,
     tick: v => v.toFixed(0), val: v => v.toFixed(1) + " dB-Hz", time: hhmm});
   dataTable($("d-cno"), mx, cno, 10, hhmm, v => v.toFixed(1) + " dB-Hz", "C/N0");
+  const temp = hist.min.map(m => m && m.length > 5 ? m[5] : null);
+  lineChart($("c-temp"), mx, temp, {label: "Die temperature", minSpan: 2,
+    tick: v => v.toFixed(1), val: v => v.toFixed(2) + " °C", time: hhmm});
+  dataTable($("d-temp"), mx, temp, 10, hhmm, v => v.toFixed(2) + " °C", "°C");
+  const pts = [];
+  hist.min.forEach((m, i) => { if (m && m.length > 5 && m[2] !== null && m[5] !== null) pts.push([m[5], m[2], mx[i]]); });
+  scatterChart($("c-ft"), pts, last && last.tempco);
+}
+function scatterChart(el, pts, tc) {
+  const W = el.clientWidth, H = el.clientHeight, L = 52, R = 10, T = 8, B = 22;
+  el.innerHTML = "";
+  if (pts.length < 2 || W < 50) { el.innerHTML = '<div class="note" style="padding:40px 0;text-align:center">collecting (one point per locked minute)</div>'; return; }
+  let x0 = Math.min(...pts.map(p => p[0])), x1 = Math.max(...pts.map(p => p[0]));
+  if (x1 - x0 < 1) { const c = (x0 + x1) / 2; x0 = c - 0.5; x1 = c + 0.5; }
+  const model = t => tc.theta[0] + tc.theta[1] * (t - tc.t0) + tc.theta[2] * (t - tc.t0) ** 2;
+  const ys = pts.map(p => p[1]);
+  if (tc && tc.neff >= 10) { ys.push(model(x0), model(x1)); }
+  let lo = Math.min(...ys), hi = Math.max(...ys);
+  if (hi - lo < 20) { const c = (hi + lo) / 2; lo = c - 10; hi = c + 10; }
+  const ys_ = niceStep(hi - lo, 4); lo = Math.floor(lo / ys_) * ys_; hi = Math.ceil(hi / ys_) * ys_;
+  const xs_ = niceStep(x1 - x0, 5); x0 = Math.floor(x0 / xs_) * xs_; x1 = Math.ceil(x1 / xs_) * xs_;
+  const X = t => L + (t - x0) / (x1 - x0) * (W - L - R), Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  let g = "";
+  for (let v = lo; v <= hi + ys_ / 2; v += ys_) g += `<line class="gridl" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/><text class="axis" x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${v.toFixed(0)}</text>`;
+  for (let t = x0; t <= x1 + xs_ / 2; t += xs_) g += `<text class="axis" x="${X(t)}" y="${H - 6}" text-anchor="middle">${t.toFixed(xs_ < 1 ? 1 : 0)} °C</text>`;
+  pts.forEach((p, i) => g += `<circle class="pt" data-i="${i}" cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="4" fill="var(--series)" fill-opacity="0.45" stroke="var(--surface)" stroke-width="1"/>`);
+  if (tc && tc.neff >= 10) {
+    let d = "";
+    for (let k = 0; k <= 40; k++) { const t = x0 + (x1 - x0) * k / 40; d += (k ? "L" : "M") + X(t).toFixed(1) + " " + Y(model(t)).toFixed(1); }
+    g += `<path d="${d}" fill="none" stroke="var(--text)" stroke-width="2" stroke-dasharray="6 4"/>`;
+  }
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Frequency correction against die temperature">${g}</svg><div class="tip"></div>`;
+  const svg = el.querySelector("svg"), tip = el.querySelector(".tip");
+  svg.addEventListener("mousemove", ev => {
+    const c = ev.target.closest(".pt");
+    if (!c) { tip.style.display = "none"; return; }
+    const p = pts[+c.dataset.i], r = svg.getBoundingClientRect();
+    tip.innerHTML = `<b>${sgn(p[1], a => a.toFixed(1) + " ppb")}</b> at ${p[0].toFixed(2)} °C · ${hhmm(p[2])}`;
+    tip.style.display = "block";
+    tip.style.left = Math.min(Math.max(X(p[0]) * r.width / W - tip.offsetWidth / 2, 0), r.width - tip.offsetWidth) + "px";
+    tip.style.top = Math.max(Y(p[1]) * r.height / H - 34, 0) + "px";
+  });
+  svg.addEventListener("mouseleave", () => tip.style.display = "none");
+  $("ft-legend").innerHTML = `<span><svg width="12" height="12"><circle cx="6" cy="6" r="4" fill="var(--series)" fill-opacity="0.45"/></svg> minute samples</span>
+    <span><svg width="22" height="8"><path d="M1 4H21" stroke="var(--text)" stroke-width="2" stroke-dasharray="6 4"/></svg> model</span>`;
 }
 
 /* ---- sky ---- */
@@ -394,6 +455,15 @@ function render(s) {
   $("t-cl-d").textContent = s.clients.length + " seen since boot (max 32 tracked)";
   $("t-up").textContent = s.fallback.nservers ? sgn(s.fallback.offset_ns, a => fmtNs(a)) : "–";
   $("t-up-d").textContent = (fbOn ? "steering clock · " : "") + s.fallback.nservers + " servers combined";
+  const tc = s.tempco, ageS = s.servo.pps_age_ms / 1000;
+  if (s.servo.pps_age_ms > 30000 && s.ref.stratum === 1) {
+    $("t-ho").textContent = "active " + fmtDur(Math.round(ageS));
+    $("t-ho-d").textContent = `est. error ${fmtNs(tc.holdover_err_ns)} of max ${fmtNs(tc.holdover_max_ns)}`;
+  } else {
+    $("t-ho").textContent = "±" + fmtNs(tc.sigma_ppb * 3600) + "/h";
+    $("t-ho-d").textContent = (tc.neff >= 60 || tc.loaded ? `model: ${tc.resid_ppb >= 0 ? "resid " + tc.resid_ppb.toFixed(1) + " ppb, " : ""}slope ${sgn(tc.theta[1], a => a.toFixed(1))} ppb/°C` :
+      `learning: ${tc.neff} of 60 min`) + (tc.temp_c !== null ? ` · ${tc.temp_c.toFixed(1)} °C` : "");
+  }
   $("t-upt").textContent = fmtDur(s.uptime_s);
   $("t-upt-d").textContent = "reset cause 0x" + s.reset_cause.toString(16);
 
@@ -414,7 +484,10 @@ function render(s) {
     ["Clock", `${s.servo.steps} steps, ${s.servo.jumps} phase jumps since boot`],
     ["NMEA", `${s.gnss.nmea_lines} sentences, ${s.gnss.nmea_bad} bad`],
     ["Upstream estimate", s.fallback.age_s >= 0 ? `updated ${fmtDur(s.fallback.age_s)} ago, fallback stratum ${s.fallback.stratum}` : "none yet"],
-    ["Firmware", "Zephyr " + esc(s.zephyr)],
+    ["Firmware", `image ${esc(s.image)} · Zephyr ${esc(s.zephyr)} · updates over SMP/UDP 1337 (MCUboot)`],
+    ["Temperature model", `${tc.neff} effective minute samples${tc.loaded ? " (seeded from flash)" : ""} · f(T) = ${tc.theta[0].toFixed(1)} ${sgn(tc.theta[1], a => a.toFixed(2))}·(T−40) ${sgn(tc.theta[2], a => a.toFixed(3))}·(T−40)² ppb · holdover sigma ${tc.sigma_ppb.toFixed(1)} ppb`],
+    ["Upstream bias", tc.bias_ns !== null ? `${sgn(tc.bias_ns, a => fmtNs(a))} learnt vs GPS, removed while the NTP fallback steers` : "not learnt yet (needs 5 min of PPS lock)"],
+    ["PPS outliers", `${s.outliers} single seconds dropped (inconsistent label)`],
   ];
   $("det").innerHTML = rows.map(r => `<tr><td style="width:180px;color:var(--text2)">${r[0]}</td><td>${r[1]}</td></tr>`).join("");
 }

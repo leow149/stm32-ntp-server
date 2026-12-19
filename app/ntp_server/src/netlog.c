@@ -1,0 +1,78 @@
+/*
+ * Console copy for /log: every printk character also goes into an 8 KiB RAM ring, with the
+ * uptime at the start of each line. Needed once the board runs without the ST-LINK console.
+ * The ring survives soft resets.
+ */
+#include <zephyr/kernel.h>
+#include <zephyr/init.h>
+#include <zephyr/sys/printk-hooks.h>
+#include <zephyr/sys/atomic.h>
+#include <stdio.h>
+
+#include "timing.h"
+
+#define RING 8192U
+
+/* in .noinit: survives a soft reset (watchdog, fatal error), so /log shows what happened
+ * before it; lost on power loss
+ */
+#define NETLOG_MAGIC 0x4E4C4F47U /* "NLOG" */
+static __noinit char ring[RING];
+static __noinit atomic_t head;          /* total characters written */
+static __noinit uint32_t magic, magic_inv;
+static printk_hook_fn_t orig;
+static bool bol = true;
+
+static void put(char c)
+{
+	ring[(uint32_t)atomic_inc(&head) % RING] = c;
+}
+
+static int hook(int c)
+{
+	if (bol) {
+		char ts[16];
+		int n = snprintf(ts, sizeof(ts), "[%7u] ", (unsigned int)(k_uptime_get() / 1000));
+
+		for (int i = 0; i < n; i++) {
+			put(ts[i]);
+		}
+	}
+	put((char)c);
+	bol = (c == '\n');
+	return orig != NULL ? orig(c) : c;
+}
+
+static int netlog_init(void)
+{
+	if (magic != NETLOG_MAGIC || magic_inv != ~NETLOG_MAGIC) {
+		atomic_set(&head, 0);
+		magic = NETLOG_MAGIC;
+		magic_inv = ~NETLOG_MAGIC;
+	} else {
+		static const char sep[] = "\n----- reboot (log above is from before the reset) -----\n";
+
+		for (size_t i = 0; i < sizeof(sep) - 1; i++) {
+			put(sep[i]);
+		}
+	}
+	orig = __printk_get_hook();
+	__printk_hook_install(hook);
+	return 0;
+}
+SYS_INIT(netlog_init, APPLICATION, 0);
+
+/* copy the ring in order (oldest first) to out; returns the length */
+size_t netlog_read(char *out, size_t max)
+{
+	uint32_t h = (uint32_t)atomic_get(&head);
+	uint32_t n = MIN(h, RING);
+	uint32_t start = h - n;
+
+	n = MIN(n, (uint32_t)max);
+	start = h - n;
+	for (uint32_t i = 0; i < n; i++) {
+		out[i] = ring[(start + i) % RING];
+	}
+	return n;
+}

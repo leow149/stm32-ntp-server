@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 struct servo_state {
 	bool stepped;           /* PTP clock has been set to UTC */
@@ -14,6 +15,7 @@ struct servo_state {
 	uint32_t locked_n;      /* consecutive disciplined seconds */
 	double xtal_ppm;        /* measured crystal offset */
 	uint32_t steps, jumps;  /* clock steps and phase jumps since boot */
+	uint32_t outliers;      /* PPS seconds dropped as outliers */
 	float qerr_ns;          /* TIM-TP quantisation error applied to the last PPS */
 	uint32_t qerr_applied, qerr_missing, tow_mismatch;
 	float rms_used, rms_plus, rms_minus; /* last stats window: err as used, err +/- qErr */
@@ -31,11 +33,30 @@ struct fallback_state {
 	int64_t updated_ms;     /* k_uptime_get() of the last combined estimate */
 	uint32_t disp_us;       /* root dispersion to announce while active */
 	uint8_t leap;           /* 0 none, 1 insert, 2 delete (upstream majority) */
+	int64_t bias_ns;        /* learnt upstream offset while GPS is good (path asymmetry) */
+	bool have_bias;
 };
 
 extern volatile struct fallback_state fb;
 
-#define PPS_LOST_MS 30000   /* PPS older than this: NTP fallback may take over */
+#define PPS_LOST_MS 30000   /* PPS older than this: holdover */
+#define HOLDOVER_ERR_MAX_NS 200000LL /* stay stratum 1 in holdover up to this estimated error */
+
+/* crystal temperature model and holdover (tempco.c) */
+struct tempco_info {
+	float temp_c, theta[3], neff, resid_ppb, sigma_ppb;
+	double predict_ppb;
+	bool loaded, predict_ok;
+};
+void tempco_add_pps(double freq_ppb);
+bool tempco_predict(double *freq_ppb);
+float tempco_temp(void);
+void tempco_get(struct tempco_info *o);
+int64_t holdover_err_ns(int64_t age_ms);
+bool holdover_ok(void);
+void hist_temp(float temp_c);
+size_t netlog_read(char *out, size_t max);
+extern char fw_image[40];   /* MCUboot image version and slot */
 
 int32_t ntp_tx_corr_ns(void);
 
@@ -128,6 +149,14 @@ int gnss_qerr_for(uint32_t edge_ms, int32_t *qerr_ps, uint32_t *tow_ms);
 void gnss_survey_restart(void);
 uint32_t tp_tow_offset_s(void);
 void nmea_parse(const char *s);
+
+/* persistent records (storage.c), 20 bytes each */
+#define STORAGE_DATA_LEN 20
+#define STORAGE_POS    1   /* surveyed antenna position */
+#define STORAGE_TEMPCO 2   /* crystal temperature model */
+int storage_iid_get(uint8_t *secret, size_t len);
+int storage_get(uint8_t type, void *data);
+int storage_put(uint8_t type, const void *data);
 
 /* main.c */
 extern uint32_t boot_reset_cause;

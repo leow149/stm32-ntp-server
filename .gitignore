@@ -9,3 +9,4 @@ build*/
 *.log
 uart_*.txt
 __pycache__/
+version.conf

@@ -35,6 +35,7 @@ struct min_slot {
 	float sum2, maxabs, rate;
 	uint16_t gn;          /* NAV-SAT samples in this minute */
 	float used_sum, cno_sum;
+	float temp;           /* mean die temperature, NAN if none */
 };
 static uint32_t sec_t[SEC_HIST];
 static int16_t sec_err[SEC_HIST];
@@ -46,9 +47,21 @@ static struct min_slot *slot(uint32_t m)
 	struct min_slot *ms = &mins[m % MIN_HIST];
 
 	if (ms->minute != m) {
-		*ms = (struct min_slot){.minute = m};
+		*ms = (struct min_slot){.minute = m, .temp = NAN};
 	}
 	return ms;
+}
+
+/* called once a minute, for the minute that just ended */
+void hist_temp(float temp_c)
+{
+	if (servo.ref_sec < 60U) {
+		return;
+	}
+	k_spinlock_key_t k = k_spin_lock(&hlock);
+
+	slot((uint32_t)(servo.ref_sec / 60U) - 1U)->temp = temp_c;
+	k_spin_unlock(&hlock, k);
 }
 
 void hist_gnss(int used, float cno_mean)
@@ -151,6 +164,7 @@ struct snap {
 	int ncl;
 	float min_rms, min_max;  /* last complete minute */
 	struct gnss_info g;
+	struct tempco_info tc;
 	bool have_min;
 };
 
@@ -173,6 +187,7 @@ static void take_snap(struct snap *s)
 	ntp_get_counters(&s->nc);
 	gps_get(&s->fix, &s->sats, &s->nmea_lines, &s->nmea_bad);
 	gnss_get(&s->g);
+	tempco_get(&s->tc);
 	s->pps_age_ms = servo.last_pps_ms ? k_uptime_get() - servo.last_pps_ms : -1;
 	s->nup = upstream_get(s->up, MAX_UP);
 	s->ncl = ntp_get_clients(s->cl, MAX_CL);
@@ -192,6 +207,43 @@ static void take_snap(struct snap *s)
 static void mh(struct wbuf *w, const char *name, const char *type, const char *help)
 {
 	wpr(w, "# HELP ntpnucleo_%s %s\n# TYPE ntpnucleo_%s %s\n", name, help, name, type);
+}
+
+static void send_tempco_metrics(struct wbuf *w)
+{
+	const struct tempco_info *t = &sn.tc;
+	int64_t age_ms = servo.last_pps_ms ? k_uptime_get() - servo.last_pps_ms : -1;
+
+	if (!isnan(t->temp_c)) {
+		mh(w, "die_temperature_celsius", "gauge", "STM32 die temperature (crystal proxy)");
+		wpr(w, "ntpnucleo_die_temperature_celsius %.2f\n", (double)t->temp_c);
+	}
+	mh(w, "tempco_samples", "gauge", "Effective minute samples in the crystal temperature model");
+	wpr(w, "ntpnucleo_tempco_samples %.0f\n", (double)t->neff);
+	mh(w, "tempco_slope_ppb_per_celsius", "gauge", "Model slope at 40 C");
+	wpr(w, "ntpnucleo_tempco_slope_ppb_per_celsius %.3f\n", (double)t->theta[1]);
+	if (t->resid_ppb >= 0.0f) {
+		mh(w, "tempco_residual_ppb", "gauge", "RMS error of the model's frequency prediction");
+		wpr(w, "ntpnucleo_tempco_residual_ppb %.2f\n", (double)t->resid_ppb);
+	}
+	if (t->predict_ok) {
+		mh(w, "tempco_predicted_frequency_ppb", "gauge", "Frequency correction predicted from temperature");
+		wpr(w, "ntpnucleo_tempco_predicted_frequency_ppb %.1f\n", t->predict_ppb);
+	}
+	mh(w, "holdover_sigma_ppb", "gauge", "Frequency uncertainty assumed in holdover");
+	wpr(w, "ntpnucleo_holdover_sigma_ppb %.1f\n", (double)t->sigma_ppb);
+	mh(w, "holdover_active", "gauge", "1 while serving stratum 1 without PPS on the model");
+	wpr(w, "ntpnucleo_holdover_active %d\n",
+	    (age_ms > PPS_LOST_MS && sn.ref.stratum == 1U) ? 1 : 0);
+	if (age_ms > PPS_LOST_MS) {
+		mh(w, "holdover_error_estimate_seconds", "gauge", "Estimated phase error in holdover");
+		wpr(w, "ntpnucleo_holdover_error_estimate_seconds %.9f\n",
+		    holdover_err_ns(age_ms) / 1e9);
+	}
+	if (fb.have_bias) {
+		mh(w, "upstream_bias_seconds", "gauge", "Learnt upstream offset vs GPS, removed in fallback");
+		wpr(w, "ntpnucleo_upstream_bias_seconds %.9f\n", fb.bias_ns / 1e9);
+	}
 }
 
 static void send_gnss_metrics(struct wbuf *w)
@@ -265,8 +317,8 @@ static void send_metrics(struct wbuf *w)
 	int active = 0;
 
 	mh(w, "build_info", "gauge", "Firmware build");
-	wpr(w, "ntpnucleo_build_info{zephyr=\"%s\",built=\"%s %s\"} 1\n", KERNEL_VERSION_STRING,
-	    __DATE__, __TIME__);
+	wpr(w, "ntpnucleo_build_info{zephyr=\"%s\",built=\"%s %s\",image=\"%s\"} 1\n",
+	    KERNEL_VERSION_STRING, __DATE__, __TIME__, fw_image);
 	mh(w, "uptime_seconds", "gauge", "Seconds since boot");
 	wpr(w, "ntpnucleo_uptime_seconds %lld\n", s->uptime_s);
 	mh(w, "reset_cause", "gauge", "hwinfo reset cause bits of the last reset");
@@ -289,6 +341,8 @@ static void send_metrics(struct wbuf *w)
 	wpr(w, "ntpnucleo_clock_steps_total %u\n", servo.steps);
 	mh(w, "clock_phase_jumps_total", "counter", "Phase jumps (20 us .. 0.5 ms) since boot");
 	wpr(w, "ntpnucleo_clock_phase_jumps_total %u\n", servo.jumps);
+	mh(w, "pps_outliers_total", "counter", "PPS seconds dropped as outliers (inconsistent single seconds)");
+	wpr(w, "ntpnucleo_pps_outliers_total %u\n", servo.outliers);
 	mh(w, "pps_offset_seconds", "gauge", "Last PPS phase error (clock - GPS)");
 	wpr(w, "ntpnucleo_pps_offset_seconds %.9f\n", servo.last_err_ns / 1e9);
 	if (s->have_min) {
@@ -315,6 +369,7 @@ static void send_metrics(struct wbuf *w)
 	mh(w, "gnss_nmea_bad_total", "counter", "NMEA sentences with bad checksum");
 	wpr(w, "ntpnucleo_gnss_nmea_bad_total %u\n", s->nmea_bad);
 	send_gnss_metrics(w);
+	send_tempco_metrics(w);
 
 	mh(w, "ntp_requests_total", "counter", "NTP packets received");
 	wpr(w, "ntpnucleo_ntp_requests_total %u\n", s->nc.rx);
@@ -433,6 +488,34 @@ static void send_gnss_json(struct wbuf *w)
 	    (double)servo.rms_used, (double)servo.rms_plus, (double)servo.rms_minus);
 }
 
+static void send_tempco_json(struct wbuf *w)
+{
+	const struct tempco_info *t = &sn.tc;
+	int64_t age_ms = servo.last_pps_ms ? k_uptime_get() - servo.last_pps_ms : -1;
+
+	wpr(w, "\"tempco\":{\"temp_c\":");
+	wpr(w, isnan(t->temp_c) ? "null" : "%.2f", (double)t->temp_c);
+	wpr(w, ",\"theta\":[%.2f,%.4f,%.5f],\"t0\":40,\"neff\":%.0f,\"resid_ppb\":%.2f,"
+	    "\"sigma_ppb\":%.1f,\"loaded\":%s,\"predict_ppb\":",
+	    (double)t->theta[0], (double)t->theta[1], (double)t->theta[2], (double)t->neff,
+	    (double)t->resid_ppb, (double)t->sigma_ppb, t->loaded ? "true" : "false");
+	wpr(w, t->predict_ok ? "%.1f" : "null", t->predict_ppb);
+	wpr(w, ",\"holdover_ok\":%s,\"holdover_err_ns\":%lld,\"holdover_max_ns\":%lld,"
+	    "\"bias_ns\":",
+	    holdover_ok() ? "true" : "false",
+	    age_ms >= 0 ? (long long)holdover_err_ns(age_ms) : -1LL, HOLDOVER_ERR_MAX_NS);
+	wpr(w, fb.have_bias ? "%lld" : "null", (long long)fb.bias_ns);
+	wpr(w, "},");
+}
+
+static void send_log(struct wbuf *w)
+{
+	static char buf[8192];
+	size_t n = netlog_read(buf, sizeof(buf));
+
+	wput(w, buf, n);
+}
+
 static void send_sky(struct wbuf *w)
 {
 	static uint8_t cno[SKY_AZ * SKY_EL];
@@ -458,8 +541,10 @@ static void send_status(struct wbuf *w)
 	char buf[ADDR_STR_LEN];
 	bool first = true;
 
-	wpr(w, "{\"now\":%lld,\"uptime_s\":%lld,\"reset_cause\":%u,\"zephyr\":\"%s\",",
-	    s->now_unix, s->uptime_s, boot_reset_cause, KERNEL_VERSION_STRING);
+	wpr(w, "{\"now\":%lld,\"uptime_s\":%lld,\"reset_cause\":%u,\"zephyr\":\"%s\","
+	    "\"image\":\"%s\",\"outliers\":%u,",
+	    s->now_unix, s->uptime_s, boot_reset_cause, KERNEL_VERSION_STRING, fw_image,
+	    servo.outliers);
 	wpr(w, "\"ref\":{\"sync\":%s,\"stratum\":%u,\"refid\":\"%s\",\"li\":%u,\"disp_us\":%u},",
 	    s->ref.sync ? "true" : "false", s->ref.stratum, s->refid, s->ref.li, s->ref.disp_us);
 	wpr(w, "\"servo\":{\"stepped\":%s,\"locked_s\":%u,\"err_ns\":%lld,\"rate_ppb\":%.1f,"
@@ -481,6 +566,7 @@ static void send_status(struct wbuf *w)
 	    s->nc.rx, s->nc.tx, s->nc.bad, s->nc.unsync, s->nc.rx_hw, s->nc.rx_sw, s->nc.tx_hw,
 	    s->nc.xleave, s->nc.xleave_nots, s->nc.tx_corr_ns, (double)s->nc.tx_res_rms_ns,
 	    s->nc.tx_res_max_ns);
+	send_tempco_json(w);
 	wpr(w, "\"fallback\":{\"active\":%s,\"nservers\":%u,\"offset_ns\":%lld,\"stratum\":%u,"
 	    "\"age_s\":%lld,\"leap\":%u},",
 	    fb.active ? "true" : "false", fb.nservers, (long long)fb.offset_ns, fb.stratum,
@@ -546,14 +632,17 @@ static void send_history(struct wbuf *w)
 			wpr(w, "[%.1f,%.0f,%.1f", (double)sqrtf(ms.sum2 / ms.n), (double)ms.maxabs,
 			    (double)ms.rate);
 			if (ms.gn > 0U) {
-				wpr(w, ",%.1f,%.1f]", (double)(ms.used_sum / ms.gn),
+				wpr(w, ",%.1f,%.1f", (double)(ms.used_sum / ms.gn),
 				    (double)(ms.cno_sum / ms.gn));
 			} else {
-				wpr(w, ",null,null]");
+				wpr(w, ",null,null");
 			}
-		} else if (ms.minute == m && ms.gn > 0U && now > 0) {
-			wpr(w, "[null,null,null,%.1f,%.1f]", (double)(ms.used_sum / ms.gn),
-			    (double)(ms.cno_sum / ms.gn));
+			wpr(w, isnan(ms.temp) ? ",null]" : ",%.2f]", (double)ms.temp);
+		} else if (ms.minute == m && (ms.gn > 0U || !isnan(ms.temp)) && now > 0) {
+			wpr(w, ms.gn ? "[null,null,null,%.1f,%.1f" : "[null,null,null,null,null",
+			    (double)(ms.gn ? ms.used_sum / ms.gn : 0.0f),
+			    (double)(ms.gn ? ms.cno_sum / ms.gn : 0.0f));
+			wpr(w, isnan(ms.temp) ? ",null]" : ",%.2f]", (double)ms.temp);
 		} else {
 			wput(w, "null", 4);
 		}
@@ -624,6 +713,9 @@ static void serve(int fd)
 		take_snap(&sn);
 		hdr(&w, "200 OK", "application/json", "");
 		send_status(&w);
+	} else if (strcmp(path, "/log") == 0) {
+		hdr(&w, "200 OK", "text/plain; charset=utf-8", "");
+		send_log(&w);
 	} else if (strcmp(path, "/sky.json") == 0) {
 		hdr(&w, "200 OK", "application/json", "");
 		send_sky(&w);

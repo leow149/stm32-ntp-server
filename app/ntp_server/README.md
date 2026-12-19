@@ -98,3 +98,53 @@ whenever TIM-TP stops for 30 s.
 - Dashboard: sky plot (mean C/N0 per 10° x 10° cell since boot/antenna move + current satellites),
   satellite table, receiver panel (time mode, RF, jamming/spoofing, qErr, UBX counters), 24 h charts of
   satellites used and mean C/N0. New endpoint `/sky.json`, new `ntpnucleo_gnss_*` / `ntpnucleo_pps_qerr_*` metrics.
+
+## Network firmware update (MCUboot) and temperature-compensated holdover (2026-12-19)
+
+### Flash layout (8 x 128 KiB sectors)
+
+| Sector | Address | Partition |
+|---|---|---|
+| 0 | 0x08000000 | MCUboot (28 KB) |
+| 1-3 | 0x08020000 | slot 0 (384 KB) |
+| 4-6 | 0x08080000 | slot 1 (384 KB) |
+| 7 | 0x080E0000 | storage: RFC 7217 secret at offset 0 (unchanged since 2026-12-18), then an append-only log of 32-byte records (surveyed position, temperature model). Erased only when full, then compacted |
+
+### Updates
+
+MCUboot in **direct-XIP with revert** mode, images signed with ECDSA P-256. The app runs from
+slot 0 or slot 1; `./build.sh` builds both variants, `./ota.sh` uploads the one for the idle slot over
+SMP/UDP (port 1337, `smpmgr` in the venv), marks it for test and resets. The new image confirms itself
+after 2 min if all threads are alive and it has an IPv4 address; if it crashes, hangs (watchdog) or
+is reset before that, MCUboot boots the previous image again (tested). Each build is version
+`1.0.0+<unix time>` (`version.conf`, gitignored), so a new build always ranks higher.
+
+- **Signing key: `~/.config/ntp-nucleo/mcuboot-ec-p256.pem` on the admin laptop, not in the repo.
+  Without it no update can be installed over the network** (only over SWD). Back it up.
+- Anyone on the LAN can talk SMP (upload, reset); only images signed with the key are booted.
+- Flash erase stalls the whole MCU (single-bank flash, all code runs from flash): `ota.sh` erases the
+  idle slot in one command up front, then uploads (resuming after lost packets). NTP answers are
+  delayed during the erase; NMEA labels arrive late during the upload, and the servo drops those
+  seconds as outliers instead of stepping (a step/phase jump needs 3 consistent seconds).
+- Fallback if the network path is broken: SWD (`pyocd flash ... build/mcuboot/zephyr/zephyr.hex` and
+  `build/ntp_server/zephyr/zephyr.signed.confirmed.hex`).
+- `/log`: copy of the console in an 8 KiB RAM ring that survives soft resets (watchdog, fatal
+  error), so the text before a crash is readable after it. Minimal logging (errors) is on, so fault
+  dumps land there too.
+
+### Temperature model and holdover
+
+`src/tempco.c`: digital die temperature sensor (DTS) once per second; every minute with at least 45
+locked PPS (and more than 5 min of continuous lock) adds a sample (mean temperature, mean servo
+frequency). Model: quadratic in (T - 40 C), exponentially weighted least squares (3-day time constant,
+follows crystal aging) with a ridge towards the model saved in flash (hourly, record STORAGE_TEMPCO).
+The prediction error is tracked on data the model has not seen.
+
+- Without PPS the servo steers the frequency from the model. The server stays stratum 1 ("GPS"
+  holdover, root dispersion = estimate) while |last phase error| + sigma x time < 200 us, where
+  sigma = 2 x prediction RMS (minimum 5 ppb; 200 ppb until 60 samples). Untrained that is ~17 min;
+  with a good model hours.
+- Only then the NTP fallback steers, and it now subtracts the learnt upstream bias (median upstream
+  offset vs GPS while locked, ~6 h average; about +0.3 to +0.7 ms here from DSL asymmetry).
+- The die sensor is in the STM32, the crystal on the ST-LINK part of the board: same PCB, so the die
+  temperature is a lagging proxy. The dashboard shows frequency vs temperature with the model curve.

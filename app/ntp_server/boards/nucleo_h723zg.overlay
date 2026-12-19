@@ -35,6 +35,49 @@
 	status = "okay";
 };
 
+&flash0 {
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		/* 8 x 128 KiB sectors: MCUboot | slot 0 (3) | slot 1 (3) | storage */
+		boot_partition: partition@0 {
+			label = "mcuboot";
+			reg = <0x00000000 DT_SIZE_K(128)>;
+			read-only;
+		};
+		slot0_partition: partition@20000 {
+			label = "image-0";
+			reg = <0x00020000 DT_SIZE_K(384)>;
+		};
+		slot1_partition: partition@80000 {
+			label = "image-1";
+			reg = <0x00080000 DT_SIZE_K(384)>;
+		};
+		/* RFC 7217 secret at offset 0 (unchanged since 2026-12-18) + record log */
+		storage_partition: partition@e0000 {
+			label = "storage";
+			reg = <0x000e0000 DT_SIZE_K(128)>;
+		};
+	};
+};
+
+/ {
+	chosen {
+		zephyr,code-partition = &slot0_partition;
+	};
+};
+
+/* digital die temperature sensor (crystal temperature model) */
+&digi_die_temp {
+	status = "okay";
+};
+
+&iwdg {
+	status = "okay";
+};
+
 /* last 128 KiB sector: persistent RFC 7217 IID secret */
 &flash0 {
 	partitions {

@@ -181,6 +181,8 @@ static void servo_main(void)
 	double sum2 = 0.0, maxabs = 0.0;
 	double w_u = 0.0, w_p = 0.0, w_m = 0.0; /* 60 s window: err used, +q, -q */
 	uint32_t w_n = 0U;
+	int64_t pend_err = 0; /* candidate step/jump: needs 3 consistent seconds */
+	uint32_t pend_n = 0U;
 
 	printk("\n=== servo: PTP clock disciplined to GPS PPS (KP %.3f, KI %.4f) ===\n", KP, KI);
 	gpio_pin_configure_dt(&led, GPIO_OUTPUT_INACTIVE);
@@ -196,9 +198,21 @@ static void servo_main(void)
 
 		hb_servo++;
 		if (k_msgq_get(&pps_q, &e, K_SECONDS(3)) != 0) {
-			printk("no PPS | fix=%d sats=%d nmea=%u bad=%u\n", gps_fix, gps_sats,
-			       nmea_lines, nmea_bad);
+			double f;
+
 			have_prev = false;
+			/* holdover: steer the frequency from the temperature model (the NTP
+			 * fallback steers instead once the holdover error estimate is too big)
+			 */
+			if (stepped && !fb.active && tempco_predict(&f)) {
+				integ_ppb = f;
+				set_rate(f);
+				servo.rate_ppb = f;
+			}
+			printk("no PPS | fix=%d sats=%d | holdover %s, est. error %lld us\n",
+			       gps_fix, gps_sats, holdover_ok() ? "ok" : "expired",
+			       (long long)(servo.last_pps_ms ?
+				holdover_err_ns(k_uptime_get() - servo.last_pps_ms) / 1000 : -1));
 			continue;
 		}
 		cnt++;
@@ -262,6 +276,27 @@ static void servo_main(void)
 			have_rate = true;
 		}
 
+		/* Once stepped, a step or phase jump needs 3 consecutive seconds that agree within
+		 * 1 ms: a single mislabelled second (NMEA lost while a flash erase stalls the CPU,
+		 * garbled RMC) is dropped instead of stepping the clock by a second.
+		 */
+		if (stepped && llabs(err) > SLEW_NS) {
+			if (pend_n > 0U && llabs(err - pend_err) < 1000000) {
+				pend_n++;
+			} else {
+				pend_n = 1U;
+			}
+			pend_err = err;
+			if (pend_n < 3U) {
+				servo.outliers++;
+				printk("PPS %u: outlier %lld ns ignored (%u/3)\n", cnt, (long long)err,
+				       pend_n);
+				continue;
+			}
+		} else {
+			pend_n = 0U;
+		}
+
 		if (!stepped || llabs(err) > STEP_NS) {
 			struct net_ptp_time now;
 			int64_t now_ns;
@@ -298,6 +333,7 @@ static void servo_main(void)
 		set_rate(rate);
 
 		locked_n++;
+		tempco_add_pps(integ_ppb);
 		servo.last_err_ns = err;
 		servo.rate_ppb = rate;
 		servo.ref_sec = (uint64_t)((edge_ns - err + NSEC_PER_SEC / 2) / NSEC_PER_SEC);

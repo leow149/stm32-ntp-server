@@ -23,7 +23,6 @@
 #define NTP_PORT          123
 #define NTP_LEN           48
 #define NTP_UNIX_OFFSET   2208988800ULL
-#define HOLDOVER_MAX_S    1000   /* serve stratum 1 this long after the last PPS */
 #define SYNC_ERR_MAX_NS   1000   /* phase error limit for "synchronised" */
 #define PRECISION_LOG2    (-25)  /* ~30 ns */
 
@@ -237,7 +236,9 @@ static void tx_timestamp_cb(struct net_pkt *pkt)
 	tx_corr_ns += (int32_t)(st.tx_hw <= 16U ? res / 2 : res / 8);
 }
 
-/* Reference selection: GPS/PPS (holdover 30 s), else NTP fallback, else GPS holdover. */
+/* Reference selection: GPS/PPS, else GPS holdover on the temperature model while the
+ * estimated error is below HOLDOVER_ERR_MAX_NS, else NTP fallback, else unsynchronised.
+ */
 void ntp_select_ref(struct ref_info *r)
 {
 	int64_t age_ms = k_uptime_get() - servo.last_pps_ms;
@@ -251,16 +252,16 @@ void ntp_select_ref(struct ref_info *r)
 		r->stratum = 1U;
 		memcpy(&r->refid, "GPS", 4);
 		r->disp_us = 1U + (uint32_t)(age_ms / 1000);
+	} else if (gps_ok && !fb.active && holdover_ok()) {
+		r->sync = true;
+		r->stratum = 1U;
+		memcpy(&r->refid, "GPS", 4);
+		r->disp_us = 1U + (uint32_t)(holdover_err_ns(age_ms) / 1000);
 	} else if (fb.active && fb.nservers >= 2U && k_uptime_get() - fb.updated_ms < 300000) {
 		r->sync = true;
 		r->stratum = fb.stratum;
 		r->refid = fb.refid;
 		r->disp_us = fb.disp_us;
-	} else if (gps_ok && age_ms / 1000 <= HOLDOVER_MAX_S) {
-		r->sync = true;
-		r->stratum = 1U;
-		memcpy(&r->refid, "GPS", 4);
-		r->disp_us = 1U + (uint32_t)(age_ms / 1000); /* 1 ppm holdover drift */
 	} else {
 		r->li = 3U;
 		r->stratum = 16U;

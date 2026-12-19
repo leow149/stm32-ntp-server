@@ -14,7 +14,6 @@
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/uart.h>
-#include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/ring_buffer.h>
 #include <zephyr/sys/byteorder.h>
 #include <string.h>
@@ -438,44 +437,24 @@ static void gnss_rx_thread(void)
 }
 K_THREAD_DEFINE(gnss_rx_tid, 2048, gnss_rx_thread, NULL, NULL, NULL, 5, 0, 0);
 
-/* ---- surveyed position in flash ---- */
-#define POS_MAGIC 0x504F5331U /* "POS1" */
+/* ---- surveyed position in flash (storage.c record STORAGE_POS) ---- */
 struct pos_rec {
-	uint32_t magic;
 	int32_t x, y, z;   /* ECEF cm */
 	uint32_t acc_01mm;
-	uint32_t dur_s;
-	uint32_t obs;
-	uint32_t magic_inv;
-} __aligned(32);
-BUILD_ASSERT(sizeof(struct pos_rec) == 32);
+	uint32_t dur_s;    /* 0: no position (erased) */
+};
+BUILD_ASSERT(sizeof(struct pos_rec) == STORAGE_DATA_LEN);
 
 static bool pos_load(struct pos_rec *r)
 {
-	const struct flash_area *fa;
-	bool ok = false;
-
-	if (flash_area_open(PARTITION_ID(gnss_partition), &fa) == 0) {
-		ok = flash_area_read(fa, 0, r, sizeof(*r)) == 0 && r->magic == POS_MAGIC &&
-		     r->magic_inv == ~POS_MAGIC;
-		flash_area_close(fa);
-	}
-	return ok;
+	return storage_get(STORAGE_POS, r) == 0 && r->dur_s != 0U;
 }
 
 static int pos_store(const struct pos_rec *r)
 {
-	const struct flash_area *fa;
-	int ret = flash_area_open(PARTITION_ID(gnss_partition), &fa);
+	static const struct pos_rec none;
 
-	if (ret == 0) {
-		ret = flash_area_erase(fa, 0, fa->fa_size);
-		if (ret == 0 && r != NULL) {
-			ret = flash_area_write(fa, 0, r, sizeof(*r));
-		}
-		flash_area_close(fa);
-	}
-	return ret;
+	return storage_put(STORAGE_POS, r != NULL ? r : &none);
 }
 
 /* ---- configuration thread ---- */
@@ -582,7 +561,7 @@ static void gnss_cfg_thread(void)
 	while (true) {
 		hb_gnss++;
 		if (k_sem_take(&svin_done_sem, K_SECONDS(1)) == 0) {
-			struct pos_rec r = {.magic = POS_MAGIC, .magic_inv = ~POS_MAGIC};
+			struct pos_rec r;
 			k_spinlock_key_t k = k_spin_lock(&lock);
 
 			r.x = gi.svin_x;
@@ -590,7 +569,6 @@ static void gnss_cfg_thread(void)
 			r.z = gi.svin_z;
 			r.acc_01mm = (uint32_t)(gi.svin_acc_m * 1e4f);
 			r.dur_s = gi.svin_dur;
-			r.obs = gi.svin_obs;
 			k_spin_unlock(&lock, k);
 			int s = pos_store(&r);
 			int a = apply_fixed(&r);
