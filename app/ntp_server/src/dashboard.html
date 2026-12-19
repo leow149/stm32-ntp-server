@@ -54,6 +54,20 @@ details table { margin-top: 4px; color: var(--text); }
 .err { color: var(--crit); }
 footer { color: var(--text2); font-size: 12px; margin-top: 18px; }
 a { color: var(--series); }
+.sky { display: grid; grid-template-columns: minmax(260px, 380px) 1fr; gap: 14px; align-items: start; }
+@media (max-width: 720px) { .sky { grid-template-columns: 1fr; } }
+.polar { position: relative; }
+.polar svg { display: block; width: 100%; height: auto; }
+.polar .tip { position: absolute; pointer-events: none; background: var(--surface); color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-size: 12px;
+  white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.15); display: none; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; color: var(--text2); font-size: 12px; margin: 6px 0; }
+.legend svg { vertical-align: middle; }
+.bar { display: inline-block; height: 8px; border-radius: 0 4px 4px 0; background: var(--series); vertical-align: middle; margin-right: 6px; }
+.sattab { max-height: 360px; overflow-y: auto; }
+button { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+button:hover { border-color: var(--text2); }
 </style>
 </head>
 <body>
@@ -97,6 +111,36 @@ a { color: var(--series); }
     </div>
   </div>
 
+  <div class="card">
+    <h2>Sky and receiver</h2>
+    <div class="note">Cells: mean C/N0 per 10° × 10° of sky since boot or the last antenna move, so dark cells show open sky and empty cells show blocked directions. Markers: satellites now.</div>
+    <div class="sky">
+      <div>
+        <div class="polar" id="polar"></div>
+        <div class="legend" id="sky-legend"></div>
+      </div>
+      <div>
+        <div class="sattab"><table><thead><tr><th>Satellite</th><th class="n">Elev.</th><th class="n">Azim.</th><th>C/N0 (dB-Hz)</th><th>Used</th></tr></thead><tbody id="sats"></tbody></table></div>
+      </div>
+    </div>
+    <table style="margin-top:10px"><tbody id="rx"></tbody></table>
+    <p><button id="svin-restart">Antenna moved: restart survey</button> <span class="sub" id="svin-msg"></span></p>
+  </div>
+  <div class="cols">
+    <div class="card">
+      <h2>Satellites used, 24 h</h2>
+      <div class="note">Mean per minute (NAV-SAT)</div>
+      <div class="chart" id="c-used"></div>
+      <details><summary>Data (last 10 min)</summary><table id="d-used"></table></details>
+    </div>
+    <div class="card">
+      <h2>Mean C/N0 of used satellites, 24 h</h2>
+      <div class="note">dB-Hz, mean per minute</div>
+      <div class="chart" id="c-cno"></div>
+      <details><summary>Data (last 10 min)</summary><table id="d-cno"></table></details>
+    </div>
+  </div>
+
   <div class="cols">
     <div class="card">
       <h2>Upstream NTP servers</h2>
@@ -114,7 +158,7 @@ a { color: var(--series); }
     <h2>Details</h2>
     <table><tbody id="det"></tbody></table>
   </div>
-  <footer><a href="/metrics">/metrics</a> · <a href="/status.json">/status.json</a> · <a href="/history.json">/history.json</a></footer>
+  <footer><a href="/metrics">/metrics</a> · <a href="/status.json">/status.json</a> · <a href="/history.json">/history.json</a> · <a href="/sky.json">/sky.json</a></footer>
 </main>
 <script>
 "use strict";
@@ -225,7 +269,104 @@ function drawHist() {
   lineChart($("c-rate"), mx, rate, {label: "Frequency correction", minSpan: 20,
     tick: v => v.toFixed(0), val: v => sgn(v, a => a.toFixed(1) + " ppb"), time: hhmm});
   dataTable($("d-rate"), mx, rate, 10, hhmm, v => sgn(v, a => a.toFixed(1) + " ppb"), "ppb");
+  const used = hist.min.map(m => m && m.length > 3 ? m[3] : null), cno = hist.min.map(m => m && m.length > 4 ? m[4] : null);
+  lineChart($("c-used"), mx, used, {label: "Satellites used", zeroBase: true, minSpan: 4,
+    tick: v => v.toFixed(0), val: v => v.toFixed(1) + " used", time: hhmm});
+  dataTable($("d-used"), mx, used, 10, hhmm, v => v.toFixed(1), "Used");
+  lineChart($("c-cno"), mx, cno, {label: "Mean C/N0 of used satellites", minSpan: 10,
+    tick: v => v.toFixed(0), val: v => v.toFixed(1) + " dB-Hz", time: hhmm});
+  dataTable($("d-cno"), mx, cno, 10, hhmm, v => v.toFixed(1) + " dB-Hz", "C/N0");
 }
+
+/* ---- sky ---- */
+const GN = {0: ["G", "GPS"], 1: ["S", "SBAS"], 2: ["E", "Galileo"], 3: ["C", "BeiDou"], 5: ["J", "QZSS"], 6: ["R", "GLONASS"], 7: ["I", "NavIC"]};
+const svName = v => (GN[v[0]] || ["?", "GNSS " + v[0]])[0] + String(v[1]).padStart(2, "0");
+const svLong = v => (GN[v[0]] || ["?", "GNSS " + v[0]])[1] + " " + v[1];
+const CNO_LO = 10, CNO_HI = 45;
+const cnoAlpha = c => Math.max(0.1, Math.min(1, (c - CNO_LO) / (CNO_HI - CNO_LO)));
+let sky = null;
+function drawSky() {
+  const el = $("polar"), S = 380, c = S / 2, R = c - 30;
+  if (!last) return;
+  const rad = e => R * (90 - e) / 90;
+  const pt = (az, e) => [c + rad(e) * Math.sin(az * Math.PI / 180), c - rad(e) * Math.cos(az * Math.PI / 180)];
+  let g = "";
+  if (sky) {
+    const da = 360 / sky.az, de = 90 / sky.el;
+    for (let a = 0; a < sky.az; a++) for (let e = 0; e < sky.el; e++) {
+      const i = a * sky.el + e, v = sky.cno[i];
+      if (!sky.n[i]) continue;
+      const a0 = a * da, a1 = a0 + da, r0 = rad(e * de), r1 = rad(Math.min(90, (e + 1) * de));
+      const p = (r, az) => [c + r * Math.sin(az * Math.PI / 180), c - r * Math.cos(az * Math.PI / 180)].map(x => x.toFixed(1)).join(" ");
+      g += `<path class="cell" data-i="${i}" d="M${p(r0, a0)} A${r0} ${r0} 0 0 1 ${p(r0, a1)} L${p(r1, a1)} ${r1 > 0 ? `A${r1} ${r1} 0 0 0 ${p(r1, a0)}` : ""}Z"
+        fill="var(--series)" fill-opacity="${cnoAlpha(v).toFixed(2)}" stroke="var(--surface)" stroke-width="1"/>`;
+    }
+  }
+  for (const e of [0, 30, 60]) g += `<circle cx="${c}" cy="${c}" r="${rad(e)}" fill="none" class="gridl" stroke="var(--grid)"/>`;
+  g += `<line x1="${c - R}" x2="${c + R}" y1="${c}" y2="${c}" stroke="var(--grid)"/><line y1="${c - R}" y2="${c + R}" x1="${c}" x2="${c}" stroke="var(--grid)"/>`;
+  for (const [t, az] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) {
+    const x = c + (R + 14) * Math.sin(az * Math.PI / 180), y = c - (R + 14) * Math.cos(az * Math.PI / 180);
+    g += `<text class="axis" x="${x}" y="${y + 4}" text-anchor="middle">${t}</text>`;
+  }
+  for (const e of [30, 60]) g += `<text class="axis" x="${c + 3}" y="${c - rad(e) - 3}">${e}°</text>`;
+  const sv = (last.gnss.sv || []).filter(v => v[3] >= 0 && v[4] >= 0);
+  sv.forEach((v, k) => {
+    const [x, y] = pt(v[4], v[3]);
+    g += `<g class="sat" data-k="${k}"><circle cx="${x}" cy="${y}" r="13" fill="transparent"/>
+      <circle cx="${x}" cy="${y}" r="10" fill="${v[5] ? "var(--text)" : "var(--surface)"}" stroke="${v[5] ? "var(--surface)" : "var(--text)"}" stroke-width="2"/>
+      <text x="${x}" y="${y + 3}" text-anchor="middle" font-size="8.5" font-weight="600" fill="${v[5] ? "var(--surface)" : "var(--text)"}">${svName(v)}</text></g>`;
+  });
+  el.innerHTML = `<svg viewBox="0 0 ${S} ${S}" role="img" aria-label="Sky plot: satellites and mean signal per sky cell">${g}</svg><div class="tip"></div>`;
+  const svg = el.querySelector("svg"), tip = el.querySelector(".tip");
+  const show = (ev, html) => {
+    const r = el.getBoundingClientRect();
+    tip.innerHTML = html; tip.style.display = "block";
+    tip.style.left = Math.min(Math.max(ev.clientX - r.left - tip.offsetWidth / 2, 0), r.width - tip.offsetWidth) + "px";
+    tip.style.top = Math.max(ev.clientY - r.top - 40, 0) + "px";
+  };
+  svg.addEventListener("mousemove", ev => {
+    const s = ev.target.closest(".sat"), cell = ev.target.closest(".cell");
+    if (s) { const v = sv[+s.dataset.k]; show(ev, `<b>${esc(svLong(v))}</b> · ${v[2]} dB-Hz · elev ${v[3]}° azim ${v[4]}° · ${v[5] ? "used" : "not used"}`); }
+    else if (cell && sky) { const i = +cell.dataset.i, a = Math.floor(i / sky.el) * 360 / sky.az, e = (i % sky.el) * 90 / sky.el;
+      show(ev, `azim ${a}–${a + 360 / sky.az}°, elev ${e}–${e + 90 / sky.el}° · mean <b>${sky.cno[i]} dB-Hz</b> · ${sky.n[i]} samples`); }
+    else tip.style.display = "none";
+  });
+  svg.addEventListener("mouseleave", () => tip.style.display = "none");
+  const sw = a => `<svg width="14" height="10"><rect width="14" height="10" rx="2" fill="var(--series)" fill-opacity="${a}"/></svg>`;
+  $("sky-legend").innerHTML = `<span>Mean C/N0: ${sw(cnoAlpha(15))} 15 ${sw(cnoAlpha(25))} 25 ${sw(cnoAlpha(35))} 35 ${sw(cnoAlpha(45))} 45+ dB-Hz</span>
+    <span><svg width="14" height="14"><circle cx="7" cy="7" r="5.5" fill="var(--text)"/></svg> used</span>
+    <span><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="none" stroke="var(--text)" stroke-width="1.5"/></svg> tracked, not used</span>`;
+}
+const JAM = ["unknown", "ok", "warning", "critical"], ANT = ["init", "unknown", "ok", "short circuit", "open"];
+const SJAM = ["unknown", "none", "interference", "jamming"], SSPF = ["unknown", "none", "indicated", "affirmed"];
+function renderRx(g) {
+  const sv = (g.sv || []).slice().sort((a, b) => b[2] - a[2]);
+  $("sats").innerHTML = sv.map(v => `<tr><td>${esc(svLong(v))}</td><td class="n">${v[3] >= 0 ? v[3] + "°" : "–"}</td>
+    <td class="n">${v[3] >= 0 ? v[4] + "°" : "–"}</td><td><span class="bar" style="width:${Math.max(2, v[2] * 2)}px"></span>${v[2]}</td>
+    <td>${v[5] ? "yes" : ""}</td></tr>`).join("") || '<tr><td colspan="5">no satellites (NAV-SAT not received)</td></tr>';
+  const t = g.tmode || {}, q = g.qerr || {}, rx = g.rx || {};
+  let mode;
+  if (t.mode === 2) mode = `fixed position (surveyed ${fmtDur(t.fixed_dur_s)}, accuracy ${t.fixed_acc_m.toFixed(2)} m): timing works with one satellite`;
+  else if (t.mode === 1) mode = `survey-in: ${fmtDur(t.svin_dur)} of at least ${fmtDur(t.svin_min_s)} (${Math.min(100, t.svin_dur / t.svin_min_s * 100).toFixed(0)} %), spread of the fixes ${t.svin_acc_m.toFixed(1)} m (limit ${t.svin_acc_target_m} m), ${t.svin_obs} fixes`;
+  else mode = "normal navigation (needs 4 satellites)";
+  const rows = [
+    ["Receiver", rx.ver ? `${esc(rx.ver)} · ${esc(rx.fw)}` : "no answer to MON-VER" + (rx.cfg_ok ? "" : " (config not applied)")],
+    ["Time mode", mode],
+    ["Signals", `${g.used} of ${(g.sv || []).length} tracked used · mean C/N0 ${g.cno_mean.toFixed(1)} dB-Hz, strongest ${g.cno_max} dB-Hz`],
+    ["RF", g.rf ? `antenna ${ANT[g.rf.ant] || g.rf.ant} · noise ${g.rf.noise} · AGC ${g.rf.agc} / 8191 · CW suppression ${g.rf.cw} · jamming ${JAM[g.rf.jam]}` : "no MON-RF"],
+    ["Security", g.sec ? `jamming ${SJAM[g.sec.jam]} · spoofing ${SSPF[g.sec.spf]}` : "no SEC-SIG"],
+    ["PPS qErr", `last ${q.last_ns >= 0 ? "+" : ""}${q.last_ns.toFixed(2)} ns · ${q.applied} edges corrected, ${q.missing} without TIM-TP, ${q.tow_mismatch} mismatched` +
+      (q.rms_used ? ` · last minute RMS ${q.rms_used.toFixed(1)} ns corrected vs ${Math.max(q.rms_plus, q.rms_minus).toFixed(1)} ns uncorrected` : "")],
+    ["UBX", `${rx.ubx} frames (${rx.ubx_bad} bad, ${rx.overrun} overruns) · TIM-TP ${rx.tim_tp}, NAV-SAT ${rx.nav_sat}, MON-RF ${rx.mon_rf}, SEC-SIG ${rx.sec_sig}, TIM-SVIN ${rx.tim_svin}, other ${rx.other} · config ${rx.acks} ACK, ${rx.naks} NAK`],
+  ];
+  $("rx").innerHTML = rows.map(r => `<tr><td style="width:180px;color:var(--text2)">${r[0]}</td><td>${r[1]}</td></tr>`).join("");
+}
+$("svin-restart").addEventListener("click", async () => {
+  if (!confirm("Erase the surveyed position and the sky map and start a new survey-in (at least 24 h)? The PPS is disturbed for a few seconds.")) return;
+  try { await fetch("/survey/restart", {method: "POST"}); $("svin-msg").textContent = "survey restarted"; skyAt = 0; }
+  catch (e) { $("svin-msg").textContent = "failed"; }
+});
+let skyAt = 0;
 function render(s) {
   const fbOn = s.fallback.active;
   let cls, label;
@@ -241,8 +382,10 @@ function render(s) {
     (s.servo.pps_age_ms < 0 ? "no PPS yet" : "PPS " + fmtDur(Math.round(s.servo.pps_age_ms / 1000)) + " ago");
   $("t-rate").textContent = sgn(s.servo.rate_ppb, a => a.toFixed(1) + " ppb");
   $("t-rate-d").textContent = "crystal " + sgn(s.servo.xtal_ppm, a => a.toFixed(3)) + " ppm";
-  $("t-gnss").textContent = s.gnss.fix > 0 ? s.gnss.sats + " satellites" : "no fix";
-  $("t-gnss-d").textContent = "GGA fix " + s.gnss.fix + " · locked " + fmtDur(s.servo.locked_s);
+  const gm = s.gnss.tmode ? s.gnss.tmode.mode : 0;
+  $("t-gnss").textContent = s.gnss.sat_age_ms >= 0 && s.gnss.sat_age_ms < 10000 ? `${s.gnss.used} / ${s.gnss.sv.length} sats` : (s.gnss.fix > 0 ? s.gnss.sats + " satellites" : "no fix");
+  $("t-gnss-d").textContent = (gm === 2 ? "fixed position" : gm === 1 ? "survey " + Math.min(100, s.gnss.tmode.svin_dur / s.gnss.tmode.svin_min_s * 100).toFixed(0) + " %" : "GGA fix " + s.gnss.fix) + " · locked " + fmtDur(s.servo.locked_s);
+  renderRx(s.gnss);
   if (prevRx && s.now > prevRx.now) $("t-load").textContent = ((s.ntp.rx - prevRx.rx) / (s.now - prevRx.now)).toFixed(1) + " req/s";
   prevRx = {rx: s.ntp.rx, now: s.now};
   $("t-load-d").textContent = s.ntp.tx + " responses · " + s.ntp.xleave + " interleaved";
@@ -279,6 +422,8 @@ async function tick() {
   try {
     const s = await (await fetch("/status.json", {cache: "no-store"})).json();
     last = s; render(s); $("conn").textContent = ""; $("conn").className = "sub";
+    if (Date.now() - skyAt > 30000) { skyAt = Date.now(); sky = await (await fetch("/sky.json", {cache: "no-store"})).json(); }
+    drawSky();
     if (Date.now() - histAt > 30000) {
       histAt = Date.now();
       hist = await (await fetch("/history.json", {cache: "no-store"})).json();

@@ -42,6 +42,10 @@
 		#address-cells = <1>;
 		#size-cells = <1>;
 
+		gnss_partition: partition@c0000 {
+			label = "gnss-pos";
+			reg = <0x000c0000 DT_SIZE_K(128)>;
+		};
 		iid_partition: partition@e0000 {
 			label = "iid-secret";
 			reg = <0x000e0000 DT_SIZE_K(128)>;

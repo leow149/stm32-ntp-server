@@ -106,6 +106,7 @@ int main(void)
 		{"ntp", &hb_ntp, 0U, 0, HB_NTP_MAX_MS},
 		{"upstream", &hb_up, 0U, 0, HB_UP_MAX_MS},
 		{"web", &hb_web, 0U, 0, 60000},
+		{"gnss", &hb_gnss, 0U, 0, 60000},
 	};
 	int chan = -1;
 	uint32_t tick = 0U;

@@ -33,23 +33,46 @@ struct min_slot {
 	uint32_t minute;  /* unix minute, 0 = empty */
 	uint16_t n;
 	float sum2, maxabs, rate;
+	uint16_t gn;          /* NAV-SAT samples in this minute */
+	float used_sum, cno_sum;
 };
 static uint32_t sec_t[SEC_HIST];
 static int16_t sec_err[SEC_HIST];
 static struct min_slot mins[MIN_HIST];
 static struct k_spinlock hlock;
 
-void hist_pps(uint64_t sec, int64_t err_ns, double rate_ppb)
+static struct min_slot *slot(uint32_t m)
 {
-	uint32_t m = (uint32_t)(sec / 60U);
 	struct min_slot *ms = &mins[m % MIN_HIST];
-	k_spinlock_key_t k = k_spin_lock(&hlock);
 
-	sec_t[sec % SEC_HIST] = (uint32_t)sec;
-	sec_err[sec % SEC_HIST] = (int16_t)CLAMP(err_ns, INT16_MIN, INT16_MAX);
 	if (ms->minute != m) {
 		*ms = (struct min_slot){.minute = m};
 	}
+	return ms;
+}
+
+void hist_gnss(int used, float cno_mean)
+{
+	if (servo.ref_sec == 0U) {
+		return; /* no UTC yet */
+	}
+	k_spinlock_key_t k = k_spin_lock(&hlock);
+	struct min_slot *ms = slot((uint32_t)(servo.ref_sec / 60U));
+
+	ms->gn++;
+	ms->used_sum += (float)used;
+	ms->cno_sum += cno_mean;
+	k_spin_unlock(&hlock, k);
+}
+
+void hist_pps(uint64_t sec, int64_t err_ns, double rate_ppb)
+{
+	uint32_t m = (uint32_t)(sec / 60U);
+	k_spinlock_key_t k = k_spin_lock(&hlock);
+	struct min_slot *ms = slot(m);
+
+	sec_t[sec % SEC_HIST] = (uint32_t)sec;
+	sec_err[sec % SEC_HIST] = (int16_t)CLAMP(err_ns, INT16_MIN, INT16_MAX);
 	ms->n++;
 	ms->sum2 += (float)err_ns * (float)err_ns;
 	ms->maxabs = MAX(ms->maxabs, fabsf((float)err_ns));
@@ -127,6 +150,7 @@ struct snap {
 	struct ntp_client_info cl[MAX_CL];
 	int ncl;
 	float min_rms, min_max;  /* last complete minute */
+	struct gnss_info g;
 	bool have_min;
 };
 
@@ -148,6 +172,7 @@ static void take_snap(struct snap *s)
 	}
 	ntp_get_counters(&s->nc);
 	gps_get(&s->fix, &s->sats, &s->nmea_lines, &s->nmea_bad);
+	gnss_get(&s->g);
 	s->pps_age_ms = servo.last_pps_ms ? k_uptime_get() - servo.last_pps_ms : -1;
 	s->nup = upstream_get(s->up, MAX_UP);
 	s->ncl = ntp_get_clients(s->cl, MAX_CL);
@@ -167,6 +192,71 @@ static void take_snap(struct snap *s)
 static void mh(struct wbuf *w, const char *name, const char *type, const char *help)
 {
 	wpr(w, "# HELP ntpnucleo_%s %s\n# TYPE ntpnucleo_%s %s\n", name, help, name, type);
+}
+
+static void send_gnss_metrics(struct wbuf *w)
+{
+	const struct gnss_info *g = &sn.g;
+	bool sat_fresh = g->sat_ms && k_uptime_get() - g->sat_ms < 10000;
+
+	mh(w, "gnss_receiver_info", "gauge", "u-blox receiver version (MON-VER)");
+	wpr(w, "ntpnucleo_gnss_receiver_info{sw=\"%s\",fw=\"%s\"} 1\n", g->ver, g->fwver);
+	mh(w, "gnss_config_ok", "gauge", "1 if the receiver answered on its RX line (config applied)");
+	wpr(w, "ntpnucleo_gnss_config_ok %d\n", g->tx_ok ? 1 : 0);
+	mh(w, "gnss_ubx_messages_total", "counter", "UBX messages received per type");
+	wpr(w, "ntpnucleo_gnss_ubx_messages_total{msg=\"TIM-TP\"} %u\n", g->tim_tp);
+	wpr(w, "ntpnucleo_gnss_ubx_messages_total{msg=\"NAV-SAT\"} %u\n", g->nav_sat);
+	wpr(w, "ntpnucleo_gnss_ubx_messages_total{msg=\"MON-RF\"} %u\n", g->mon_rf);
+	wpr(w, "ntpnucleo_gnss_ubx_messages_total{msg=\"SEC-SIG\"} %u\n", g->sec_sig);
+	wpr(w, "ntpnucleo_gnss_ubx_messages_total{msg=\"TIM-SVIN\"} %u\n", g->tim_svin);
+	wpr(w, "ntpnucleo_gnss_ubx_messages_total{msg=\"other\"} %u\n", g->ubx_other);
+	mh(w, "gnss_ubx_bad_total", "counter", "UBX frames with bad checksum or length");
+	wpr(w, "ntpnucleo_gnss_ubx_bad_total %u\n", g->ubx_bad);
+	if (sat_fresh) {
+		mh(w, "gnss_sats_tracked", "gauge", "Satellites tracked (C/N0 > 0, NAV-SAT)");
+		wpr(w, "ntpnucleo_gnss_sats_tracked %d\n", g->nsv);
+		mh(w, "gnss_sats_used", "gauge", "Satellites used in the solution (NAV-SAT)");
+		wpr(w, "ntpnucleo_gnss_sats_used %d\n", g->used);
+		mh(w, "gnss_cno_used_mean_dbhz", "gauge", "Mean C/N0 of the used satellites");
+		wpr(w, "ntpnucleo_gnss_cno_used_mean_dbhz %.1f\n", (double)g->cno_mean_used);
+		mh(w, "gnss_cno_max_dbhz", "gauge", "Strongest C/N0");
+		wpr(w, "ntpnucleo_gnss_cno_max_dbhz %d\n", g->cno_max);
+	}
+	if (g->have_rf) {
+		mh(w, "gnss_rf_noise_per_ms", "gauge", "MON-RF noise level");
+		wpr(w, "ntpnucleo_gnss_rf_noise_per_ms %d\n", g->rf_noise);
+		mh(w, "gnss_rf_agc_count", "gauge", "MON-RF AGC monitor (0..8191)");
+		wpr(w, "ntpnucleo_gnss_rf_agc_count %d\n", g->rf_agc);
+		mh(w, "gnss_rf_cw_suppression", "gauge", "MON-RF CW interference suppression level (0..255)");
+		wpr(w, "ntpnucleo_gnss_rf_cw_suppression %d\n", g->rf_cw);
+		mh(w, "gnss_rf_jamming_state", "gauge", "MON-RF jamming state (0 unknown, 1 ok, 2 warning, 3 critical)");
+		wpr(w, "ntpnucleo_gnss_rf_jamming_state %d\n", g->rf_jam);
+		mh(w, "gnss_rf_antenna_status", "gauge", "MON-RF antenna status (0 init, 1 dontknow, 2 ok, 3 short, 4 open)");
+		wpr(w, "ntpnucleo_gnss_rf_antenna_status %d\n", g->rf_ant);
+	}
+	if (g->have_sec) {
+		mh(w, "gnss_sec_jamming_state", "gauge", "SEC-SIG jamming state (0 unknown, 1 none, 2 interference, 3 jamming)");
+		wpr(w, "ntpnucleo_gnss_sec_jamming_state %d\n", g->sec_jam);
+		mh(w, "gnss_sec_spoofing_state", "gauge", "SEC-SIG spoofing state (0 unknown, 1 none, 2 indicated, 3 affirmed)");
+		wpr(w, "ntpnucleo_gnss_sec_spoofing_state %d\n", g->sec_spf);
+	}
+	mh(w, "gnss_timing_mode", "gauge", "Receiver time mode (0 off, 1 survey-in, 2 fixed position)");
+	wpr(w, "ntpnucleo_gnss_timing_mode %d\n", g->tmode);
+	if (g->tmode == 1) {
+		mh(w, "gnss_survey_duration_seconds", "gauge", "Survey-in duration so far");
+		wpr(w, "ntpnucleo_gnss_survey_duration_seconds %u\n", g->svin_dur);
+		mh(w, "gnss_survey_accuracy_meters", "gauge", "Survey-in mean position accuracy");
+		wpr(w, "ntpnucleo_gnss_survey_accuracy_meters %.3f\n", (double)g->svin_acc_m);
+	} else if (g->tmode == 2) {
+		mh(w, "gnss_fixed_position_accuracy_meters", "gauge", "Accuracy of the fixed position");
+		wpr(w, "ntpnucleo_gnss_fixed_position_accuracy_meters %.3f\n", (double)g->fixed_acc_m);
+	}
+	mh(w, "pps_qerr_seconds", "gauge", "TIM-TP quantisation error applied to the last PPS edge");
+	wpr(w, "ntpnucleo_pps_qerr_seconds %.12f\n", (double)servo.qerr_ns / 1e9);
+	mh(w, "pps_qerr_applied_total", "counter", "PPS edges corrected by qErr");
+	wpr(w, "ntpnucleo_pps_qerr_applied_total %u\n", servo.qerr_applied);
+	mh(w, "pps_qerr_missing_total", "counter", "PPS edges without a matching TIM-TP");
+	wpr(w, "ntpnucleo_pps_qerr_missing_total %u\n", servo.qerr_missing);
 }
 
 static void send_metrics(struct wbuf *w)
@@ -224,6 +314,7 @@ static void send_metrics(struct wbuf *w)
 	wpr(w, "ntpnucleo_gnss_nmea_lines_total %u\n", s->nmea_lines);
 	mh(w, "gnss_nmea_bad_total", "counter", "NMEA sentences with bad checksum");
 	wpr(w, "ntpnucleo_gnss_nmea_bad_total %u\n", s->nmea_bad);
+	send_gnss_metrics(w);
 
 	mh(w, "ntp_requests_total", "counter", "NTP packets received");
 	wpr(w, "ntpnucleo_ntp_requests_total %u\n", s->nc.rx);
@@ -303,6 +394,61 @@ static void send_metrics(struct wbuf *w)
 }
 
 /* ---- JSON ---- */
+static void send_gnss_json(struct wbuf *w)
+{
+	const struct gnss_info *g = &sn.g;
+
+	wpr(w, "\"rx\":{\"ver\":\"%s\",\"fw\":\"%s\",\"cfg_ok\":%s,\"acks\":%u,\"naks\":%u,"
+	    "\"ubx\":%u,\"ubx_bad\":%u,\"overrun\":%u,\"tim_tp\":%u,\"nav_sat\":%u,"
+	    "\"mon_rf\":%u,\"sec_sig\":%u,\"tim_svin\":%u,\"other\":%u,\"last_other\":\"%04x\"},",
+	    g->ver, g->fwver, g->tx_ok ? "true" : "false", g->acks, g->naks, g->ubx_frames,
+	    g->ubx_bad, g->rx_overrun, g->tim_tp, g->nav_sat, g->mon_rf, g->sec_sig, g->tim_svin,
+	    g->ubx_other, g->last_other);
+	wpr(w, "\"used\":%d,\"cno_mean\":%.1f,\"cno_max\":%d,\"sat_age_ms\":%lld,\"sv\":[",
+	    g->used, (double)g->cno_mean_used, g->cno_max,
+	    g->sat_ms ? k_uptime_get() - g->sat_ms : -1LL);
+	for (int i = 0; i < g->nsv; i++) {
+		wpr(w, "%s[%u,%u,%u,%d,%d,%u]", i ? "," : "", g->sv[i].gnss, g->sv[i].sv,
+		    g->sv[i].cno, g->sv[i].elev, g->sv[i].azim, g->sv[i].used);
+	}
+	wpr(w, "],");
+	if (g->have_rf) {
+		wpr(w, "\"rf\":{\"jam\":%d,\"ant\":%d,\"antpwr\":%d,\"noise\":%d,\"agc\":%d,"
+		    "\"cw\":%d},", g->rf_jam, g->rf_ant, g->rf_antpwr, g->rf_noise, g->rf_agc,
+		    g->rf_cw);
+	}
+	if (g->have_sec) {
+		wpr(w, "\"sec\":{\"jam\":%d,\"spf\":%d,\"ver\":%d},", g->sec_jam, g->sec_spf,
+		    g->sec_ver);
+	}
+	wpr(w, "\"tmode\":{\"mode\":%d,\"svin_dur\":%u,\"svin_acc_m\":%.2f,\"svin_obs\":%u,"
+	    "\"svin_valid\":%s,\"svin_active\":%s,\"fixed_acc_m\":%.2f,\"fixed_dur_s\":%u,"
+	    "\"svin_min_s\":%u,\"svin_acc_target_m\":%.0f},",
+	    g->tmode, g->svin_dur, (double)g->svin_acc_m, g->svin_obs,
+	    g->svin_valid ? "true" : "false", g->svin_active ? "true" : "false",
+	    (double)g->fixed_acc_m, g->fixed_dur_s, SVIN_MIN_DUR_S, SVIN_ACC_01MM / 1e4);
+	wpr(w, "\"qerr\":{\"last_ns\":%.3f,\"applied\":%u,\"missing\":%u,\"tow_mismatch\":%u,"
+	    "\"rms_used\":%.1f,\"rms_plus\":%.1f,\"rms_minus\":%.1f}",
+	    (double)servo.qerr_ns, servo.qerr_applied, servo.qerr_missing, servo.tow_mismatch,
+	    (double)servo.rms_used, (double)servo.rms_plus, (double)servo.rms_minus);
+}
+
+static void send_sky(struct wbuf *w)
+{
+	static uint8_t cno[SKY_AZ * SKY_EL];
+	static uint32_t n[SKY_AZ * SKY_EL];
+
+	gnss_sky_get(cno, n);
+	wpr(w, "{\"az\":%d,\"el\":%d,\"cno\":[", SKY_AZ, SKY_EL);
+	for (int i = 0; i < SKY_AZ * SKY_EL; i++) {
+		wpr(w, i ? ",%u" : "%u", cno[i]);
+	}
+	wpr(w, "],\"n\":[");
+	for (int i = 0; i < SKY_AZ * SKY_EL; i++) {
+		wpr(w, i ? ",%u" : "%u", n[i]);
+	}
+	wpr(w, "]}");
+}
 static void send_status(struct wbuf *w)
 {
 	struct snap *s = &sn;
@@ -325,8 +471,10 @@ static void send_status(struct wbuf *w)
 	} else {
 		wpr(w, "\"min_rms_ns\":null,\"min_max_ns\":null},");
 	}
-	wpr(w, "\"gnss\":{\"fix\":%d,\"sats\":%d,\"nmea_lines\":%u,\"nmea_bad\":%u},", s->fix,
+	wpr(w, "\"gnss\":{\"fix\":%d,\"sats\":%d,\"nmea_lines\":%u,\"nmea_bad\":%u,", s->fix,
 	    s->sats, s->nmea_lines, s->nmea_bad);
+	send_gnss_json(w);
+	wpr(w, "},");
 	wpr(w, "\"ntp\":{\"rx\":%u,\"tx\":%u,\"bad\":%u,\"unsync\":%u,\"rx_hw\":%u,\"rx_sw\":%u,"
 	    "\"tx_hw\":%u,\"xleave\":%u,\"xleave_nots\":%u,\"tx_corr_ns\":%d,"
 	    "\"tx_res_rms_ns\":%.0f,\"tx_res_max_ns\":%d},",
@@ -395,8 +543,17 @@ static void send_history(struct wbuf *w)
 			wput(w, ",", 1);
 		}
 		if (ms.minute == m && ms.n > 0U && now > 0) {
-			wpr(w, "[%.1f,%.0f,%.1f]", (double)sqrtf(ms.sum2 / ms.n), (double)ms.maxabs,
+			wpr(w, "[%.1f,%.0f,%.1f", (double)sqrtf(ms.sum2 / ms.n), (double)ms.maxabs,
 			    (double)ms.rate);
+			if (ms.gn > 0U) {
+				wpr(w, ",%.1f,%.1f]", (double)(ms.used_sum / ms.gn),
+				    (double)(ms.cno_sum / ms.gn));
+			} else {
+				wpr(w, ",null,null]");
+			}
+		} else if (ms.minute == m && ms.gn > 0U && now > 0) {
+			wpr(w, "[null,null,null,%.1f,%.1f]", (double)(ms.used_sum / ms.gn),
+			    (double)(ms.cno_sum / ms.gn));
 		} else {
 			wput(w, "null", 4);
 		}
@@ -435,6 +592,13 @@ static void serve(int fd)
 	}
 	req[n] = '\0';
 	w = (struct wbuf){.fd = fd};
+	if (strncmp(req, "POST /survey/restart ", 21) == 0) {
+		gnss_survey_restart();
+		hdr(&w, "200 OK", "application/json", "");
+		wpr(&w, "{\"ok\":true}");
+		wflush(&w);
+		return;
+	}
 	if (strncmp(req, "GET ", 4) != 0) {
 		hdr(&w, "405 Method Not Allowed", "text/plain", "");
 		wflush(&w);
@@ -460,6 +624,9 @@ static void serve(int fd)
 		take_snap(&sn);
 		hdr(&w, "200 OK", "application/json", "");
 		send_status(&w);
+	} else if (strcmp(path, "/sky.json") == 0) {
+		hdr(&w, "200 OK", "application/json", "");
+		send_sky(&w);
 	} else if (strcmp(path, "/history.json") == 0) {
 		hdr(&w, "200 OK", "application/json", "");
 		send_history(&w);

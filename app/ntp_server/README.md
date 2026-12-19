@@ -73,3 +73,28 @@ Bugs found + fixed (all in the app, no Zephyr patch needed):
   cmsg_len 0; stack garbage -> MSG_CTRUNC -> no HW RX timestamp)
 - IPv6 unicast slots 2 -> 6; router solicitation after link-up; refid INIT shown as IP
 Upstream fallback cannot be tested before the cutover (router DNATs all NTP to .6).
+
+## GNSS receiver: UBX, sky view, qErr, survey-in (2026-12-19)
+
+The Nucleo TX (D1/PB6) is wired to the F10T RX, so the firmware configures the receiver
+(`src/gnss.c`). It writes **only to the module's RAM layer** (CFG-VALSET layer 1): a power cycle
+restores the module's own config, and the firmware applies its config again on every boot and
+whenever TIM-TP stops for 30 s.
+
+- Enabled outputs: TIM-TP (every epoch), NAV-SAT (2), MON-RF, SEC-SIG, TIM-SVIN (4). Receiver: `EXT TIM 3.01`.
+- **qErr:** TIM-TP for the next pulse arrives in the second before the edge; matched by arrival time and
+  checked against the time of week (0 mismatches). Sign checked empirically (`err_used = err_raw + qErr`):
+  the shadow RMS of the other variants is printed every minute. Gain at this antenna spot is only
+  0.1-0.8 ns, because the noise (about 20 ns RMS) is dominated by the weak signals (C/N0 mostly 10-27 dB-Hz),
+  not by quantisation (qErr about 4.5 ns RMS).
+- **Survey-in, then fixed position:** the F10T's survey "accuracy" is the spread of the single fixes
+  (30-65 m at this window), not the accuracy of the mean, so a 3 m limit never completes. Limits: at least
+  24 h and 50 m. When it completes, the firmware stores the ECEF position in flash (partition `gnss-pos`,
+  sector 6 at 0x080C0000) and sets fixed mode; at boot it applies the stored position. The position is
+  never published (not in JSON, metrics or logs). `POST /survey/restart` (dashboard button "Antenna moved")
+  erases the position and the sky map and restarts the survey; it disturbs the PPS for a few seconds (clock step).
+- The Pi had left the module in an 8-day survey (spread 30.8 m, probably mixing two antenna spots);
+  restarted on 2026-12-19.
+- Dashboard: sky plot (mean C/N0 per 10° x 10° cell since boot/antenna move + current satellites),
+  satellite table, receiver panel (time mode, RF, jamming/spoofing, qErr, UBX counters), 24 h charts of
+  satellites used and mean C/N0. New endpoint `/sky.json`, new `ntpnucleo_gnss_*` / `ntpnucleo_pps_qerr_*` metrics.

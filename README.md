@@ -14,7 +14,7 @@ Serves the home LAN as 192.0.2.6 / 2001:db8:0::c89 since 2026-12-19 (replaced th
 
 NUCLEO-H723ZG (ST-LINK V3, MCO = HSE/3 = 8.333 MHz as clock input), u-blox NEO-F10T (gnss.store ELT0183,
 5 V, UART1 115200 baud): F10T TX -> D0 (PB7, LPUART1 RX), TIMEPULSE -> A0 (PA3, TIM2_CH4). The Nucleo TX (D1, PB6)
-is not connected, so the module cannot be reconfigured from the Nucleo.
+is connected to the F10T RX (since 2026-12-19): the firmware configures the module (RAM layer only).
 TIMEPULSE is tied to SAFEBOOT_N: never pull it low while the module powers up; keep the Nucleo powered whenever the F10T is connected.
 
 ## Build and flash
