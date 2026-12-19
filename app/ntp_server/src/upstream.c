@@ -38,11 +38,26 @@ struct srv {
 	int64_t last_ok_ms;
 };
 
-volatile struct fallback_state fb;
+static struct fallback_state fb, fb_shared; /* fb: upstream thread only */
+static struct k_spinlock fblock;
+static bool fb_stepped; /* the fallback has set the clock itself (GPS may never have) */
+
+void upstream_get_state(struct fallback_state *out)
+{
+	K_SPINLOCK(&fblock) {
+		*out = fb_shared;
+	}
+}
+
+static void fb_publish(void)
+{
+	K_SPINLOCK(&fblock) {
+		fb_shared = fb;
+	}
+}
 static struct srv srvs[MAX_SRV];
 static int nsrv;
 static double fb_integ;
-static bool leap_done_this_month;
 
 static void resolve_all(void)
 {
@@ -215,8 +230,11 @@ static void combine(void)
 	/* learn the upstream offset against GPS (mostly DSL path asymmetry, ~6 h average),
 	 * so that the fallback steers to GPS time rather than to the biased NTP time
 	 */
-	if (servo.last_pps_ms != 0 && k_uptime_get() - servo.last_pps_ms < 5000 &&
-	    servo.locked_n > 300U) {
+	struct servo_state sv;
+
+	servo_get(&sv);
+	if (sv.last_pps_ms != 0 && k_uptime_get() - sv.last_pps_ms < 5000 &&
+	    sv.locked_n > 300U) {
 		if (!fb.have_bias) {
 			fb.bias_ns = fb.offset_ns;
 			fb.have_bias = true;
@@ -230,29 +248,28 @@ static void combine(void)
 
 static void steer(void)
 {
-	bool pps_lost = (servo.last_pps_ms == 0) ||
-			(k_uptime_get() - servo.last_pps_ms > PPS_LOST_MS);
+	struct servo_state sv;
+
+	servo_get(&sv);
+	bool pps_lost = (sv.last_pps_ms == 0) ||
+			(k_uptime_get() - sv.last_pps_ms > PPS_LOST_MS);
 	int64_t off = fb.offset_ns - (fb.have_bias ? fb.bias_ns : 0);
 	double rate;
 
 	/* fallback only after the temperature-compensated holdover has run out */
-	if (!pps_lost || (servo.stepped && holdover_ok()) || fb.nservers < 2U) {
+	if (!pps_lost || (sv.stepped && holdover_ok()) || fb.nservers < 2U) {
 		fb.active = false;
 		return;
 	}
 	if (!fb.active) {
-		fb_integ = servo.rate_ppb; /* continue from the last PPS-derived rate */
+		fb_integ = timebase_rate_ppb(); /* continue from the rate the servo left */
 		fb.active = true;
 		printk("upstream: PPS lost and holdover expired, NTP fallback active (rate %.1f ppb, "
 		       "bias %lld us)\n", fb_integ, (long long)(fb.bias_ns / 1000));
 	}
-	if (!servo.stepped || llabs(off) > STEP_NS) {
-		struct net_ptp_time t;
-		int64_t ns = timebase_now_ns() + off;
-
-		t.second = (uint64_t)(ns / NSEC_PER_SEC);
-		t.nanosecond = (uint32_t)(ns % NSEC_PER_SEC);
-		timebase_set(&t);
+	if ((!sv.stepped && !fb_stepped) || llabs(off) > STEP_NS) {
+		timebase_step(off);
+		fb_stepped = true;
 		printk("upstream: STEP %+lld ns from NTP\n", (long long)off);
 		for (int i = 0; i < nsrv; i++) {
 			srvs[i].n = 0U; /* old samples refer to the old clock */
@@ -262,45 +279,6 @@ static void steer(void)
 	fb_integ += KI_F * (double)off;
 	rate = fb_integ + KP_F * (double)off;
 	timebase_set_rate(rate);
-	servo.rate_ppb = rate;
-}
-
-/* Leap second: at 00:00:00 UTC after the last day of June/December. */
-static void leap_check(void)
-{
-	time_t now = (time_t)(timebase_now_ns() / NSEC_PER_SEC);
-	struct tm tm;
-	int64_t to_midnight;
-
-	gmtime_r(&now, &tm);
-	if (tm.tm_mday == 1 && tm.tm_hour == 0 && tm.tm_min < 5) {
-		leap_done_this_month = false;
-	}
-	if (fb.leap == 0U || leap_done_this_month || !(tm.tm_mon == 5 || tm.tm_mon == 11)) {
-		return;
-	}
-	if (!((tm.tm_mon == 5 && tm.tm_mday == 30) || (tm.tm_mon == 11 && tm.tm_mday == 31))) {
-		return;
-	}
-	to_midnight = 86400 - (tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec);
-	if (to_midnight > POLL_S + 5) {
-		return;
-	}
-	k_sleep(K_MSEC((to_midnight - 1) * 1000));
-	while ((timebase_now_ns() / NSEC_PER_SEC) % 86400 != 0) {
-		k_busy_wait(50);
-	}
-	{
-		struct net_ptp_time t;
-		int64_t ns = timebase_now_ns() + (fb.leap == 1U ? -NSEC_PER_SEC : NSEC_PER_SEC);
-
-		t.second = (uint64_t)(ns / NSEC_PER_SEC);
-		t.nanosecond = (uint32_t)(ns % NSEC_PER_SEC);
-		timebase_set(&t);
-	}
-	printk("upstream: LEAP SECOND %s executed\n", fb.leap == 1U ? "insert" : "delete");
-	leap_done_this_month = true;
-	fb.leap = 0U;
 }
 
 static void upstream_main(void)
@@ -346,7 +324,7 @@ static void upstream_main(void)
 			       fb.active ? "ACTIVE" : "standby");
 		}
 		steer();
-		leap_check();
+		fb_publish();
 		for (int i = 0; i < POLL_S; i++) {
 			health_beat(HB_UPSTREAM);
 			k_sleep(K_SECONDS(1));

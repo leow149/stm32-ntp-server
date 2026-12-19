@@ -47,6 +47,17 @@ static int dd(const char *p)
 	return (p[0] - '0') * 10 + (p[1] - '0');
 }
 
+/* the field starts with n decimal digits (fields run to the next comma) */
+static bool digits(const char *p, int n)
+{
+	for (int i = 0; i < n; i++) {
+		if (p[i] < '0' || p[i] > '9') {
+			return false;
+		}
+	}
+	return true;
+}
+
 void nmea_parse(const char *s)
 {
 	nmea_lines++;
@@ -58,7 +69,7 @@ void nmea_parse(const char *s)
 		const char *t = field(s, 1), *v = field(s, 2), *d = field(s, 9);
 		struct tm tm = {0};
 
-		if (*v != 'A' || strlen(t) < 6 || strlen(d) < 6) {
+		if (*v != 'A' || !digits(t, 6) || !digits(d, 6)) {
 			return;
 		}
 		tm.tm_hour = dd(t);

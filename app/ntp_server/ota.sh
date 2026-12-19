@@ -39,7 +39,14 @@ for try in 1 2 3 4 5; do
 	sleep 3
 done
 echo "uploaded; marking for test and resetting"
-"${SMP[@]}" upgrade "$img" >/dev/null   # image already complete: only marks it and resets
+for try in 1 2 3; do   # image already complete: only marks it for test and resets
+	if out=$("${SMP[@]}" upgrade "$img" 2>&1); then
+		break
+	fi
+	[ "$try" = 3 ] && { echo "marking/reset failed:" >&2; echo "$out" | grep -E "ERROR|rc=" | head -5 >&2; exit 1; }
+	echo "mark/reset attempt $try failed, retrying..."
+	sleep 5
+done
 
 echo "device resets; waiting for the new image to confirm itself (about 2.5 min)..."
 sleep 30

@@ -45,14 +45,14 @@ static void send_gnss_json(struct wbuf *w)
 	    (double)g->fixed_acc_m, g->fixed_dur_s, SVIN_MIN_DUR_S, SVIN_ACC_01MM / 1e4);
 	wpr(w, "\"qerr\":{\"last_ns\":%.3f,\"applied\":%u,\"missing\":%u,\"tow_mismatch\":%u,"
 	    "\"rms_used\":%.1f,\"rms_plus\":%.1f,\"rms_minus\":%.1f}",
-	    (double)servo.qerr_ns, servo.qerr_applied, servo.qerr_missing, servo.tow_mismatch,
-	    (double)servo.rms_used, (double)servo.rms_plus, (double)servo.rms_minus);
+	    (double)web_snap.sv.qerr_ns, web_snap.sv.qerr_applied, web_snap.sv.qerr_missing, web_snap.sv.tow_mismatch,
+	    (double)web_snap.sv.rms_used, (double)web_snap.sv.rms_plus, (double)web_snap.sv.rms_minus);
 }
 
 static void send_tempco_json(struct wbuf *w)
 {
 	const struct tempco_info *t = &web_snap.tc;
-	int64_t age_ms = servo.last_pps_ms ? k_uptime_get() - servo.last_pps_ms : -1;
+	int64_t age_ms = web_snap.sv.last_pps_ms ? k_uptime_get() - web_snap.sv.last_pps_ms : -1;
 
 	wpr(w, "\"tempco\":{\"temp_c\":");
 	wpr(w, isnan(t->temp_c) ? "null" : "%.2f", (double)t->temp_c);
@@ -65,16 +65,24 @@ static void send_tempco_json(struct wbuf *w)
 	    "\"bias_ns\":",
 	    holdover_ok() ? "true" : "false",
 	    age_ms >= 0 ? (long long)holdover_err_ns(age_ms) : -1LL, HOLDOVER_ERR_MAX_NS);
-	wpr(w, fb.have_bias ? "%lld" : "null", (long long)fb.bias_ns);
+	wpr(w, web_snap.fb.have_bias ? "%lld" : "null", (long long)web_snap.fb.bias_ns);
 	wpr(w, "},");
 }
 
 void send_log(struct wbuf *w)
 {
-	static char buf[8192];
-	size_t n = netlog_read(buf, sizeof(buf));
+	char buf[256];
+	uint32_t pos, end = netlog_span(&pos);
 
-	wput(w, buf, n);
+	while (pos != end) {
+		size_t n = netlog_read_at(pos, buf, MIN(sizeof(buf), (size_t)(end - pos)));
+
+		if (n == 0U) {
+			break;
+		}
+		wput(w, buf, n);
+		pos += (uint32_t)n;
+	}
 }
 
 void send_sky(struct wbuf *w)
@@ -105,13 +113,13 @@ void send_status(struct wbuf *w)
 	wpr(w, "{\"now\":%lld,\"uptime_s\":%lld,\"reset_cause\":%u,\"zephyr\":\"%s\","
 	    "\"image\":\"%s\",\"outliers\":%u,",
 	    s->now_unix, s->uptime_s, health_reset_cause(), KERNEL_VERSION_STRING, fwupdate_image(),
-	    servo.outliers);
+	    web_snap.sv.outliers);
 	wpr(w, "\"ref\":{\"sync\":%s,\"stratum\":%u,\"refid\":\"%s\",\"li\":%u,\"disp_us\":%u},",
 	    s->ref.sync ? "true" : "false", s->ref.stratum, s->refid, s->ref.li, s->ref.disp_us);
 	wpr(w, "\"servo\":{\"stepped\":%s,\"locked_s\":%u,\"err_ns\":%lld,\"rate_ppb\":%.1f,"
 	    "\"xtal_ppm\":%.3f,\"pps_age_ms\":%lld,\"steps\":%u,\"jumps\":%u,",
-	    servo.stepped ? "true" : "false", servo.locked_n, (long long)servo.last_err_ns,
-	    servo.rate_ppb, servo.xtal_ppm, s->pps_age_ms, servo.steps, servo.jumps);
+	    web_snap.sv.stepped ? "true" : "false", web_snap.sv.locked_n, (long long)web_snap.sv.last_err_ns,
+	    web_snap.sv.rate_ppb, web_snap.sv.xtal_ppm, s->pps_age_ms, web_snap.sv.steps, web_snap.sv.jumps);
 	if (s->have_min) {
 		wpr(w, "\"min_rms_ns\":%.1f,\"min_max_ns\":%.0f},", (double)s->min_rms, (double)s->min_max);
 	} else {
@@ -123,15 +131,16 @@ void send_status(struct wbuf *w)
 	wpr(w, "},");
 	wpr(w, "\"ntp\":{\"rx\":%u,\"tx\":%u,\"bad\":%u,\"unsync\":%u,\"rx_hw\":%u,\"rx_sw\":%u,"
 	    "\"tx_hw\":%u,\"xleave\":%u,\"xleave_nots\":%u,\"tx_corr_ns\":%d,"
-	    "\"tx_res_rms_ns\":%.0f,\"tx_res_max_ns\":%d},",
+	    "\"tx_res_rms_ns\":%.0f,\"tx_res_max_ns\":%d,\"late_ts\":%u,\"tx_res_big\":%u,"
+	    "\"ratelimited\":%u},",
 	    s->nc.rx, s->nc.tx, s->nc.bad, s->nc.unsync, s->nc.rx_hw, s->nc.rx_sw, s->nc.tx_hw,
 	    s->nc.xleave, s->nc.xleave_nots, s->nc.tx_corr_ns, (double)s->nc.tx_res_rms_ns,
-	    s->nc.tx_res_max_ns);
+	    s->nc.tx_res_max_ns, s->nc.late_ts, s->nc.tx_res_big, s->nc.ratelimited);
 	send_tempco_json(w);
 	wpr(w, "\"fallback\":{\"active\":%s,\"nservers\":%u,\"offset_ns\":%lld,\"stratum\":%u,"
 	    "\"age_s\":%lld,\"leap\":%u},",
-	    fb.active ? "true" : "false", fb.nservers, (long long)fb.offset_ns, fb.stratum,
-	    fb.updated_ms ? (k_uptime_get() - fb.updated_ms) / 1000 : -1LL, fb.leap);
+	    web_snap.fb.active ? "true" : "false", web_snap.fb.nservers, (long long)web_snap.fb.offset_ns, web_snap.fb.stratum,
+	    web_snap.fb.updated_ms ? (k_uptime_get() - web_snap.fb.updated_ms) / 1000 : -1LL, web_snap.fb.leap);
 	wpr(w, "\"upstream\":[");
 	for (int i = 0; i < s->nup; i++) {
 		wpr(w, "%s{\"name\":\"%s\",\"addr\":\"%s\",\"n\":%u,\"stratum\":%u,\"li\":%u,"

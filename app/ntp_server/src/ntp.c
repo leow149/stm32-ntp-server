@@ -2,8 +2,11 @@
  * Stratum-1 NTP server (RFC 5905, server mode only) on the GPS-disciplined PTP clock.
  *
  * Receive timestamp: MAC hardware timestamp of the request (SO_TIMESTAMPING).
- * Transmit timestamp: PTP clock read just before sending plus tx_corr_ns, where
- * tx_corr_ns tracks the measured gap to the MAC's hardware TX timestamp of each reply.
+ * Transmit timestamp: the PTP clock is read in the Ethernet driver right before the DMA
+ * starts (eth_stm32_tx_frame_hook, after the network stack has run), plus tx_corr_ns, which
+ * tracks the remaining gap to the MAC's hardware TX timestamp of each reply. Reading it in
+ * the NTP thread before sendto() was 100-300 us early and jittery: the stack's code runs
+ * cold from flash when requests are seconds apart.
  *
  * Interleaved mode (RFC 9769, chrony "xleave"): every response's (receive, HW transmit)
  * timestamp pair is saved; a request whose origin matches a saved receive timestamp of the
@@ -19,7 +22,6 @@
 
 #include "ntp.h"
 #include "reference.h"
-#include "servo.h"
 #include "timebase.h"
 #include "health.h"
 
@@ -27,7 +29,11 @@
 #define NTP_LEN           48
 #define PRECISION_LOG2    (-25)  /* ~30 ns */
 
-static int32_t tx_corr_ns = 150000; /* measured ~150-200 us; converges from HW TX timestamps */
+#define SW_TX_CORR_NS 150000   /* typical stack latency, only if the driver hook did not run */
+#define RATE_BURST    32       /* per-client rate limit: burst, then ... */
+#define RATE_PER_S    2        /* ... requests per second sustained */
+
+static int32_t tx_corr_ns;     /* driver hook to MAC TX timestamp, converges from HW stamps */
 
 int32_t ntp_tx_corr_ns(void)
 {
@@ -37,6 +43,7 @@ static struct net_if_timestamp_cb tx_ts_cb;
 
 struct ntp_stats {
 	uint32_t rx, tx, bad, rx_hw, rx_sw, tx_hw, unsync, xleave, xleave_nots;
+	uint32_t late_ts, tx_res_big, ratelimited;
 	double tx_res_sum2;
 	uint32_t tx_res_n;
 	int32_t tx_res_max;
@@ -51,10 +58,17 @@ struct xl_ent {
 	uint64_t rx;     /* our receive timestamp of the request (NTP format), 0 = free/used */
 	uint64_t tx;     /* HW transmit timestamp of the response, 0 = not (yet) known */
 	uint32_t peer;   /* client address hash */
+	uint32_t gen;    /* timebase_steps() when saved: entries from before a step are void */
 };
 static struct xl_ent xl[XL_SLOTS];
 static uint32_t xl_head;
-static struct k_spinlock lock;   /* xl[] and clients[] */
+static K_MUTEX_DEFINE(lock);     /* xl[] and clients[] (threads only) */
+static struct k_spinlock stlock; /* residual statistics */
+/* basic-mode reply waiting for its transmit timestamp in the driver hook, keyed by its
+ * receive timestamp; patched_key is the last reply the hook stamped
+ */
+static struct k_spinlock late_lock;
+static uint64_t late_key, patched_key, patched_tx; /* patched_tx: the value the hook wrote */
 
 #define NCLIENT 32
 struct client {
@@ -62,6 +76,7 @@ struct client {
 	uint8_t addr[16];
 	uint32_t req, xl;
 	int64_t last_ms;
+	int32_t tokens_ms;  /* rate limit bucket, in ms of credit (1000 per request) */
 };
 static struct client clients[NCLIENT];
 
@@ -84,18 +99,20 @@ static uint32_t peer_hash(const struct net_sockaddr *sa)
 	return h;
 }
 
-static void client_note(const struct net_sockaddr *sa, bool il)
+/* Account a request; returns its client slot, or -1 if the client exceeds the rate limit. */
+static int client_note(const struct net_sockaddr *sa)
 {
 	uint8_t a[16] = {0};
 	struct client *c = NULL, *oldest = &clients[0];
-	k_spinlock_key_t k;
+	int64_t now = k_uptime_get();
+	int idx;
 
 	if (sa->sa_family == NET_AF_INET6) {
 		memcpy(a, &((const struct net_sockaddr_in6 *)sa)->sin6_addr, 16);
 	} else {
 		memcpy(a, &((const struct net_sockaddr_in *)sa)->sin_addr, 4);
 	}
-	k = k_spin_lock(&lock);
+	k_mutex_lock(&lock, K_FOREVER);
 	for (int i = 0; i < NCLIENT; i++) {
 		if (clients[i].family == sa->sa_family && memcmp(clients[i].addr, a, 16) == 0) {
 			c = &clients[i];
@@ -110,22 +127,32 @@ static void client_note(const struct net_sockaddr *sa, bool il)
 		memset(c, 0, sizeof(*c));
 		c->family = sa->sa_family;
 		memcpy(c->addr, a, 16);
+		c->tokens_ms = RATE_BURST * 1000;
+	} else {
+		c->tokens_ms = (int32_t)MIN((int64_t)c->tokens_ms +
+					    (now - c->last_ms) * RATE_PER_S, RATE_BURST * 1000);
 	}
+	c->last_ms = now;
+	if (c->tokens_ms < 1000) {
+		k_mutex_unlock(&lock);
+		return -1;
+	}
+	c->tokens_ms -= 1000;
 	c->req++;
-	c->xl += il ? 1U : 0U;
-	c->last_ms = k_uptime_get();
-	k_spin_unlock(&lock, k);
+	idx = (int)(c - clients);
+	k_mutex_unlock(&lock);
+	return idx;
 }
 
 int ntp_get_clients(struct ntp_client_info *out, int max)
 {
 	int n = 0;
 	int64_t now = k_uptime_get();
-	k_spinlock_key_t k = k_spin_lock(&lock);
-	struct client copy[NCLIENT];
+	static struct client copy[NCLIENT]; /* web thread only */
 
+	k_mutex_lock(&lock, K_FOREVER);
 	memcpy(copy, clients, sizeof(copy));
-	k_spin_unlock(&lock, k);
+	k_mutex_unlock(&lock);
 	for (int i = 0; i < NCLIENT && n < max; i++) {
 		if (copy[i].family == 0U) {
 			continue;
@@ -150,6 +177,9 @@ void ntp_get_counters(struct ntp_counters *c)
 	c->tx_hw = st.tx_hw;
 	c->xleave = st.xleave;
 	c->xleave_nots = st.xleave_nots;
+	c->late_ts = st.late_ts;
+	c->tx_res_big = st.tx_res_big;
+	c->ratelimited = st.ratelimited;
 	c->tx_corr_ns = tx_corr_ns;
 	c->tx_res_rms_ns = st.last_rms;
 	c->tx_res_max_ns = st.last_max;
@@ -180,8 +210,9 @@ static void tx_timestamp_cb(struct net_pkt *pkt)
 		uint64_t key = sys_get_be64(&ntp[32]);
 		uint64_t hw_ntp = timebase_ntp_from_sec_ns((uint64_t)(hw / NSEC_PER_SEC),
 					    (uint32_t)(hw % NSEC_PER_SEC));
-		k_spinlock_key_t k = k_spin_lock(&lock);
+		bool stamped;
 
+		k_mutex_lock(&lock, K_FOREVER);
 		for (uint32_t i = 1; i <= XL_SLOTS; i++) {
 			struct xl_ent *e = &xl[(xl_head - i) % XL_SLOTS];
 
@@ -190,22 +221,111 @@ static void tx_timestamp_cb(struct net_pkt *pkt)
 				break;
 			}
 		}
-		k_spin_unlock(&lock, k);
+		k_mutex_unlock(&lock);
+		st.tx_hw++;
+		/* residual only for replies the driver hook stamped (interleaved replies carry
+		 * an older transmit timestamp)
+		 */
+		uint64_t tx_written = 0U;
+
+		/* the net_pkt still holds the early estimate: the hook changed only the copy in
+		 * the DMA buffer, so compare with the value it wrote
+		 */
+		K_SPINLOCK(&late_lock) {
+			stamped = key == patched_key;
+			tx_written = patched_tx;
+		}
+		if (!stamped) {
+			return;
+		}
+		written = timebase_ntp_to_ns(tx_written);
 	}
-	st.tx_hw++;
-	/* interleaved replies carry an older transmit timestamp: no residual */
-	written = timebase_ntp_to_ns(sys_get_be64(&ntp[40]));
 	res = hw - written;
-	if (llabs(res) > 1000000) {
-		return; /* interleaved, not ours or clock stepped */
+
+	K_SPINLOCK(&stlock) {
+		if (llabs(res) > 1000000) {
+			st.tx_res_big++; /* clock stepped in between, or a stall: count, skip */
+			K_SPINLOCK_BREAK;
+		}
+		st.tx_res_sum2 += (double)res * res;
+		st.tx_res_n++;
+		if (llabs(res) > llabs(st.tx_res_max)) {
+			st.tx_res_max = (int32_t)res;
+		}
+		/* converge fast on the first replies, then track the systematic part slowly */
+		tx_corr_ns += (int32_t)(st.tx_res_n <= 16U && st.late_ts <= 16U ? res / 2 : res / 8);
 	}
-	st.tx_res_sum2 += (double)res * res;
-	st.tx_res_n++;
-	if (llabs(res) > llabs(st.tx_res_max)) {
-		st.tx_res_max = (int32_t)res;
+}
+
+/*
+ * Called by the Ethernet driver with the finished frame in the DMA buffer, right before
+ * transmission starts: stamp a basic-mode reply with the PTP clock now and fix the UDP
+ * checksum incrementally (RFC 1624).
+ */
+void eth_stm32_tx_frame_hook(const struct device *dev, uint8_t *f, size_t len);
+
+void eth_stm32_tx_frame_hook(const struct device *dev, uint8_t *f, size_t len)
+{
+	size_t udp;
+	uint16_t et, ck;
+	uint8_t *n;
+	uint64_t key, tx;
+	bool match = false;
+
+	ARG_UNUSED(dev);
+	if (len < 14U + 20U + 8U + NTP_LEN) {
+		return;
 	}
-	/* converge fast on the first replies, then track the systematic part slowly */
-	tx_corr_ns += (int32_t)(st.tx_hw <= 16U ? res / 2 : res / 8);
+	et = sys_get_be16(&f[12]);
+	if (et == 0x0800U && (f[14] >> 4) == 4U && f[23] == 17U) {
+		udp = 14U + (f[14] & 0x0FU) * 4U;
+	} else if (et == 0x86DDU && f[20] == 17U) {
+		udp = 14U + 40U;
+	} else {
+		return;
+	}
+	if (udp + 8U + NTP_LEN > len || sys_get_be16(&f[udp]) != NTP_PORT) {
+		return;
+	}
+	n = &f[udp + 8U];
+	key = sys_get_be64(&n[32]);
+	K_SPINLOCK(&late_lock) {
+		if (late_key != 0U && late_key == key) {
+			match = true;
+			late_key = 0U;
+		}
+	}
+	if (!match) {
+		return;
+	}
+	tx = timebase_now_ntp(tx_corr_ns);
+	if (tx == key) {
+		tx++;
+	}
+	ck = sys_get_be16(&f[udp + 6U]);
+	if (ck != 0U || et == 0x86DDU) { /* IPv4 may send without checksum (0) */
+		uint32_t sum = (uint16_t)~ck;
+
+		for (int i = 0; i < 8; i += 2) {
+			sum += (uint16_t)~sys_get_be16(&n[40 + i]);
+		}
+		sys_put_be64(tx, &n[40]);
+		for (int i = 0; i < 8; i += 2) {
+			sum += sys_get_be16(&n[40 + i]);
+		}
+		while (sum >> 16) {
+			sum = (sum & 0xFFFFU) + (sum >> 16);
+		}
+		ck = (uint16_t)~sum;
+		sys_put_be16(ck == 0U ? 0xFFFFU : ck, &f[udp + 6U]);
+	} else {
+		sys_put_be64(tx, &n[40]);
+	}
+	K_SPINLOCK(&late_lock) {
+		patched_key = key;
+		patched_tx = tx;
+	}
+	st.late_ts++;
 }
 
 static void handle(int sock)
@@ -257,20 +377,27 @@ static void handle(int sock)
 	if (!ref.sync) {
 		st.unsync++;
 	}
+	int ci = client_note((struct net_sockaddr *)&peer);
+
+	if (ci < 0) {
+		st.ratelimited++;
+		return; /* over the per-client rate limit: no answer */
+	}
 	req_org = sys_get_be64(&req[24]);
 	req_rx = sys_get_be64(&req[32]);
 	req_tx = sys_get_be64(&req[40]);
 	ph = peer_hash((struct net_sockaddr *)&peer);
 	{
-		k_spinlock_key_t k = k_spin_lock(&lock);
+		uint32_t gen = timebase_steps();
 
+		k_mutex_lock(&lock, K_FOREVER);
 		/* RFC 9769: interleaved if origin matches a saved receive timestamp */
 		if (req_org != 0U && req_rx != req_tx) {
 			for (uint32_t i = 1; i <= XL_SLOTS; i++) {
 				struct xl_ent *e = &xl[(xl_head - i) % XL_SLOTS];
 
 				if (e->rx == req_org && e->peer == ph) {
-					if (e->tx != 0U) {
+					if (e->tx != 0U && e->gen == gen) {
 						prev_tx = e->tx;
 						il = true;
 					} else {
@@ -282,11 +409,12 @@ static void handle(int sock)
 			}
 		}
 		/* save this response's receive timestamp; HW TX filled in by tx_timestamp_cb */
-		xl[xl_head % XL_SLOTS] = (struct xl_ent){.rx = rx_ntp, .tx = 0U, .peer = ph};
+		xl[xl_head % XL_SLOTS] = (struct xl_ent){.rx = rx_ntp, .tx = 0U, .peer = ph,
+							  .gen = gen};
 		xl_head++;
-		k_spin_unlock(&lock, k);
+		clients[ci].xl += il ? 1U : 0U;
+		k_mutex_unlock(&lock);
 	}
-	client_note((struct net_sockaddr *)&peer, il);
 	memset(rsp, 0, sizeof(rsp));
 	rsp[0] = (uint8_t)((ref.li << 6) | (req[0] & 0x38) | 4U); /* LI, VN, server */
 	rsp[1] = ref.stratum;
@@ -295,17 +423,21 @@ static void handle(int sock)
 	/* root delay 0; root dispersion in 16.16 seconds */
 	sys_put_be32((uint32_t)(((uint64_t)ref.disp_us << 16) / 1000000U + 1U), &rsp[8]);
 	memcpy(&rsp[12], &ref.refid, 4);
-	sys_put_be64(timebase_ntp_from_sec_ns(servo.ref_sec, 0U), &rsp[16]);
+	sys_put_be64(ref.ref_ntp, &rsp[16]);
 	sys_put_be64(rx_ntp, &rsp[32]);
 	if (il) {
 		sys_put_be64(req_rx, &rsp[24]);
 		sys_put_be64(prev_tx, &rsp[40]);
 		st.xleave++;
 	} else {
-		uint64_t tx = timebase_now_ntp(tx_corr_ns);
+		/* estimate; the driver hook overwrites it with the clock read right before DMA */
+		uint64_t tx = timebase_now_ntp(SW_TX_CORR_NS);
 
 		sys_put_be64(req_tx, &rsp[24]);
 		sys_put_be64(tx == rx_ntp ? tx + 1U : tx, &rsp[40]);
+		K_SPINLOCK(&late_lock) {
+			late_key = rx_ntp;
+		}
 	}
 	if (zsock_sendto(sock, rsp, sizeof(rsp), 0, (struct net_sockaddr *)&peer,
 			 msg.msg_namelen) == sizeof(rsp)) {
@@ -378,17 +510,20 @@ static void ntp_main(void)
 		}
 		if (k_uptime_get() >= next_stats) {
 			next_stats += 60000;
-			printk("ntp: rx %u tx %u (xleave %u) bad %u unsync %u | rx ts hw %u sw %u | tx ts hw %u, "
-			       "tx_corr %d ns, residual rms %.0f ns max %d ns\n",
-			       st.rx, st.tx, st.xleave, st.bad, st.unsync, st.rx_hw, st.rx_sw, st.tx_hw,
-			       tx_corr_ns,
-			       st.tx_res_n ? sqrt(st.tx_res_sum2 / st.tx_res_n) : 0.0,
-			       st.tx_res_max);
-			st.last_rms = st.tx_res_n ? (float)sqrt(st.tx_res_sum2 / st.tx_res_n) : 0.0f;
-			st.last_max = st.tx_res_max;
-			st.tx_res_sum2 = 0.0;
-			st.tx_res_n = 0U;
-			st.tx_res_max = 0;
+			K_SPINLOCK(&stlock) {
+				st.last_rms = st.tx_res_n ?
+					(float)sqrt(st.tx_res_sum2 / st.tx_res_n) : 0.0f;
+				st.last_max = st.tx_res_max;
+				st.tx_res_sum2 = 0.0;
+				st.tx_res_n = 0U;
+				st.tx_res_max = 0;
+			}
+			printk("ntp: rx %u tx %u (xleave %u) bad %u unsync %u limited %u | rx ts hw %u "
+			       "sw %u | tx ts hw %u late %u, tx_corr %d ns, residual rms %.0f ns max %d "
+			       "ns, >1 ms %u\n",
+			       st.rx, st.tx, st.xleave, st.bad, st.unsync, st.ratelimited, st.rx_hw,
+			       st.rx_sw, st.tx_hw, st.late_ts, tx_corr_ns, (double)st.last_rms,
+			       st.last_max, st.tx_res_big);
 		}
 	}
 }

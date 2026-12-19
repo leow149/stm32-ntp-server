@@ -13,9 +13,8 @@ struct tempco_info {
 	bool loaded, predict_ok;
 };
 
-void tempco_add_pps(double freq_ppb);
+void tempco_add_pps(double freq_ppb, uint32_t locked_n); /* each locked PPS */
 bool tempco_predict(double *freq_ppb);
-float tempco_temp(void);
 void tempco_get(struct tempco_info *o);
 int64_t holdover_err_ns(int64_t age_ms);
 bool holdover_ok(void);

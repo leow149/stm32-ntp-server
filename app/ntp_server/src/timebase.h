@@ -14,6 +14,9 @@ void timebase_get(struct net_ptp_time *t);
 void timebase_set(const struct net_ptp_time *t);
 void timebase_adjust(int ns);
 int timebase_set_rate(double ppb);
+double timebase_rate_ppb(void);                  /* rate last set, whoever steers */
+void timebase_step(int64_t delta_ns);             /* atomic step; counts in timebase_steps() */
+uint32_t timebase_steps(void);                    /* changes whenever the clock is stepped */
 int64_t timebase_now_ns(void);                    /* PTP clock, ns since the Unix epoch */
 uint64_t timebase_now_ntp(int32_t add_ns);        /* PTP clock + add_ns as NTP timestamp */
 uint64_t timebase_ntp_from_sec_ns(uint64_t sec, uint32_t ns);

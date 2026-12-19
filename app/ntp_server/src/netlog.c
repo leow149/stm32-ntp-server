@@ -62,17 +62,27 @@ static int netlog_init(void)
 }
 SYS_INIT(netlog_init, APPLICATION, 0);
 
-/* copy the ring in order (oldest first) to out; returns the length */
-size_t netlog_read(char *out, size_t max)
+/* position range currently held by the ring: [*first, return value) */
+uint32_t netlog_span(uint32_t *first)
 {
 	uint32_t h = (uint32_t)atomic_get(&head);
-	uint32_t n = MIN(h, RING);
-	uint32_t start = h - n;
 
-	n = MIN(n, (uint32_t)max);
-	start = h - n;
-	for (uint32_t i = 0; i < n; i++) {
-		out[i] = ring[(start + i) % RING];
+	*first = h - MIN(h, RING);
+	return h;
+}
+
+/* copy up to max characters starting at absolute position pos; returns the count */
+size_t netlog_read_at(uint32_t pos, char *out, size_t max)
+{
+	uint32_t h = (uint32_t)atomic_get(&head);
+	size_t n = 0;
+
+	if (h - pos > RING) { /* overwritten meanwhile: skip to the oldest still held */
+		pos = h - RING;
+	}
+	while (n < max && pos + n != h) {
+		out[n] = ring[(pos + n) % RING];
+		n++;
 	}
 	return n;
 }

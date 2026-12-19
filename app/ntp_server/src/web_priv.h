@@ -11,6 +11,8 @@
 #include "ntp.h"
 #include "gnss.h"
 #include "tempco.h"
+#include "servo.h"
+#include "upstream.h"
 #include "upstream.h"
 
 #define MAX_UP     6
@@ -21,6 +23,7 @@ struct wbuf {
 	size_t n;
 	bool err;
 	char b[1024];
+	int64_t deadline_ms;    /* k_uptime_get() limit for the whole connection */
 };
 
 void wflush(struct wbuf *w);
@@ -45,6 +48,8 @@ struct snap {
 	struct gnss_info g;
 	struct tempco_info tc;
 	bool have_min;
+	struct servo_state sv;      /* rate_ppb = rate actually set (servo, holdover or fallback) */
+	struct fallback_state fb;
 };
 
 extern struct snap web_snap;

@@ -6,6 +6,8 @@
 #include "timebase.h"
 
 static const struct device *const ptp = DEVICE_DT_GET(DT_NODELABEL(ptp_clock));
+static volatile double cur_rate_ppb;   /* last rate written to the PTP addend */
+static atomic_t steps;                  /* clock steps, see timebase_steps() */
 
 bool timebase_ready(void)
 {
@@ -31,7 +33,39 @@ void timebase_adjust(int ns)
 
 int timebase_set_rate(double ppb)
 {
+	cur_rate_ppb = ppb;
 	return ptp_clock_rate_adjust(ptp, 1.0 + ppb * 1e-9);
+}
+
+double timebase_rate_ppb(void)
+{
+	return cur_rate_ppb;
+}
+
+void timebase_step(int64_t delta_ns)
+{
+	atomic_inc(&steps);
+	if (delta_ns > -(int64_t)NSEC_PER_SEC && delta_ns < (int64_t)NSEC_PER_SEC) {
+		/* hardware add/subtract: exact, no read-modify-write window */
+		ptp_clock_adjust(ptp, (int)delta_ns);
+		return;
+	}
+	/* read, add, write with interrupts off: the window is a few register accesses */
+	unsigned int key = irq_lock();
+	struct net_ptp_time t;
+	int64_t ns;
+
+	ptp_clock_get(ptp, &t);
+	ns = (int64_t)t.second * NSEC_PER_SEC + t.nanosecond + delta_ns;
+	t.second = (uint64_t)(ns / NSEC_PER_SEC);
+	t.nanosecond = (uint32_t)(ns % NSEC_PER_SEC);
+	ptp_clock_set(ptp, &t);
+	irq_unlock(key);
+}
+
+uint32_t timebase_steps(void)
+{
+	return (uint32_t)atomic_get(&steps);
 }
 
 int64_t timebase_now_ns(void)
@@ -62,6 +96,13 @@ uint64_t timebase_ntp_from_ns(int64_t ns)
 int64_t timebase_ntp_to_ns(uint64_t ntp)
 {
 	int64_t sec = (int64_t)(ntp >> 32) - (int64_t)NTP_UNIX_OFFSET;
+
+	/* era pivot: this clock never runs before 2026, so a seconds field with the top bit
+	 * clear is era 1 (2036-02-07 .. 2104), not 1900..1968
+	 */
+	if ((ntp >> 63) == 0U) {
+		sec += 1LL << 32;
+	}
 	uint64_t ns = ((ntp & 0xFFFFFFFFULL) * NSEC_PER_SEC + (1ULL << 31)) >> 32;
 
 	return sec * NSEC_PER_SEC + (int64_t)ns;

@@ -45,6 +45,8 @@ void gnss_get(struct gnss_info *out);
 void gnss_sky_get(uint8_t *cno, uint32_t *n);
 int gnss_qerr_for(uint32_t edge_ms, int32_t *qerr_ps, uint32_t *tow_ms);
 void gnss_survey_restart(void);
+/* next leap second from NAV-TIMELS: +1/-1/0 and seconds until it; false if unknown */
+bool gnss_leap(int8_t *change, int32_t *to_event_s);
 uint32_t tp_tow_offset_s(void);
 void gnss_start(void);
 

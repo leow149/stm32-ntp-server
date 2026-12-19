@@ -15,21 +15,23 @@
 
 static const struct device *const wdt = DEVICE_DT_GET(DT_NODELABEL(iwdg));
 
-struct hb {
+static const struct {
 	const char *name;
+	int32_t max_ms;
+} hb_cfg[HB_COUNT] = {
+	[HB_SERVO] = {"servo", HB_SERVO_MAX_MS},
+	[HB_NTP] = {"ntp", HB_NTP_MAX_MS},
+	[HB_UPSTREAM] = {"upstream", HB_UP_MAX_MS},
+	[HB_WEB] = {"web", 60000},
+	[HB_GNSS] = {"gnss", 60000},
+	[HB_GNSS_RX] = {"gnss-rx", 10000},  /* wakes at least every 0.5 s */
+	[HB_TEMPCO] = {"tempco", 30000},    /* loops every second */
+};
+static volatile uint32_t hb_ctr[HB_COUNT];
+static struct {
 	uint32_t last;
 	int64_t seen_ms;
-	int64_t max_ms;
-};
-
-static volatile uint32_t hb_ctr[HB_COUNT];
-static struct hb hbs[HB_COUNT] = {
-	[HB_SERVO] = {"servo", 0U, 0, HB_SERVO_MAX_MS},
-	[HB_NTP] = {"ntp", 0U, 0, HB_NTP_MAX_MS},
-	[HB_UPSTREAM] = {"upstream", 0U, 0, HB_UP_MAX_MS},
-	[HB_WEB] = {"web", 0U, 0, 60000},
-	[HB_GNSS] = {"gnss", 0U, 0, 60000},
-};
+} hbs[HB_COUNT];
 static int chan = -1;
 static uint32_t boot_reset_cause;
 
@@ -93,10 +95,10 @@ bool health_tick(void)
 		if (v != hbs[i].last) {
 			hbs[i].last = v;
 			hbs[i].seen_ms = now;
-		} else if (now - hbs[i].seen_ms > hbs[i].max_ms) {
+		} else if (now - hbs[i].seen_ms > hb_cfg[i].max_ms) {
 			if (healthy) {
 				printk("watchdog: thread %s stalled %lld ms, not feeding\n",
-				       hbs[i].name, (long long)(now - hbs[i].seen_ms));
+				       hb_cfg[i].name, (long long)(now - hbs[i].seen_ms));
 			}
 			healthy = false;
 		}

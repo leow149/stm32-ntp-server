@@ -20,7 +20,23 @@
 #include "upstream.h"
 #include "history.h"
 
-volatile struct servo_state servo;
+/* the servo thread works on 'servo' (no other writer) and publishes a copy each second */
+static struct servo_state servo, shared;
+static struct k_spinlock slock;
+
+void servo_get(struct servo_state *out)
+{
+	K_SPINLOCK(&slock) {
+		*out = shared;
+	}
+}
+
+static void publish(void)
+{
+	K_SPINLOCK(&slock) {
+		shared = servo;
+	}
+}
 
 #define TIM_HZ      275000000U
 #define NS_PER_TICK (1e9 / TIM_HZ)
@@ -57,6 +73,7 @@ static void servo_main(void)
 	uint32_t w_n = 0U;
 	int64_t pend_err = 0; /* candidate step/jump: needs 3 consistent seconds */
 	uint32_t pend_n = 0U;
+	bool took_over = false; /* rate taken over from the NTP fallback */
 
 	printk("\n=== servo: PTP clock disciplined to GPS PPS (KP %.3f, KI %.4f) ===\n", KP, KI);
 	gpio_pin_configure_dt(&led, GPIO_OUTPUT_INACTIVE);
@@ -66,19 +83,26 @@ static void servo_main(void)
 	}
 	pps_init();
 
-	while (true) {
+	/* 'continue' runs publish(): every path through the loop publishes its state */
+	for (;; servo.pending = (uint8_t)MIN(pend_n, 255U), publish()) {
 		int64_t edge_ns, err;
 		double ppm = 0.0, rate;
+		struct fallback_state fbs;
 
 		health_beat(HB_SERVO);
+		upstream_get_state(&fbs);
+		if (!fbs.active) {
+			took_over = false;
+		}
 		if (pps_get(&e, K_SECONDS(3)) != 0) {
 			double f;
 
 			have_prev = false;
+			pend_n = 0U;
 			/* holdover: steer the frequency from the temperature model (the NTP
 			 * fallback steers instead once the holdover error estimate is too big)
 			 */
-			if (stepped && !fb.active && tempco_predict(&f)) {
+			if (stepped && !fbs.active && tempco_predict(&f)) {
 				integ_ppb = f;
 				set_rate(f);
 				servo.rate_ppb = f;
@@ -99,14 +123,21 @@ static void servo_main(void)
 			      q_ps < QERR_MAX_PS;
 		double q_ns = have_q ? q_ps / 1000.0 : 0.0;
 		if (have_prev) {
-			ppm = ((double)(e.cap - prev_cap) - TIM_HZ) / TIM_HZ * 1e6;
+			/* whole seconds since the previous edge (a missed pulse makes it 2..15) */
+			uint32_t d = e.cap - prev_cap;
+			uint32_t k = (uint32_t)lround((double)d / TIM_HZ);
+
+			if (k >= 1U && k <= 15U) {
+				ppm = ((double)d - (double)k * TIM_HZ) / ((double)k * TIM_HZ) * 1e6;
+			}
 		}
 		prev_cap = e.cap;
 		have_prev = true;
 
 		/* PTP time at the PPS edge: latched time minus edge-to-read delay */
 		edge_ns = (int64_t)e.s * NSEC_PER_SEC + e.ns -
-			  (int64_t)llround((((double)e.c1 + e.c2) / 2.0 - e.cap) * NS_PER_TICK);
+			  (int64_t)llround(((double)(int32_t)(e.c1 - e.cap) +
+					    (double)(int32_t)(e.c2 - e.cap)) / 2.0 * NS_PER_TICK);
 
 		/* label: the RMC for this epoch arrives within ~0.5 s after the edge.
 		 * Needed for the initial step; afterwards only the fractional second
@@ -172,14 +203,8 @@ static void servo_main(void)
 		}
 
 		if (!stepped || llabs(err) > STEP_NS) {
-			struct net_ptp_time now;
-			int64_t now_ns;
-
-			timebase_get(&now);
-			now_ns = (int64_t)now.second * NSEC_PER_SEC + now.nanosecond - err;
-			now.second = (uint64_t)(now_ns / NSEC_PER_SEC);
-			now.nanosecond = (uint32_t)(now_ns % NSEC_PER_SEC);
-			timebase_set(&now);
+			pend_n = 0U;
+			timebase_step(-err);
 			set_rate(integ_ppb);
 			stepped = true;
 			locked_n = 0U;
@@ -191,23 +216,27 @@ static void servo_main(void)
 			continue;
 		}
 		if (llabs(err) > SLEW_NS) {
-			timebase_adjust((int)-err);
+			pend_n = 0U;
+			timebase_step(-err);
 			servo.jumps++;
 			printk("PPS %u: phase jump %lld ns\n", cnt, (long long)-err);
 			continue;
 		}
 
-		if (fb.active) { /* PPS back after NTP fallback: continue from its rate */
-			integ_ppb = servo.rate_ppb;
-			fb.active = false;
-			printk("PPS %u: PPS back, NTP fallback off\n", cnt);
+		if (fbs.active && !took_over) {
+			/* PPS back while the NTP fallback steers: continue from its rate (the
+			 * fallback sees the fresh PPS and stops steering at its next poll)
+			 */
+			integ_ppb = timebase_rate_ppb();
+			took_over = true;
+			printk("PPS %u: PPS back, taking over from the NTP fallback\n", cnt);
 		}
 		integ_ppb -= KI * (double)err;
 		rate = integ_ppb - KP * (double)err;
 		set_rate(rate);
 
 		locked_n++;
-		tempco_add_pps(integ_ppb);
+		tempco_add_pps(integ_ppb, locked_n);
 		servo.last_err_ns = err;
 		servo.rate_ppb = rate;
 		servo.ref_sec = (uint64_t)((edge_ns - err + NSEC_PER_SEC / 2) / NSEC_PER_SEC);
@@ -227,7 +256,8 @@ static void servo_main(void)
 				w_n++;
 			}
 		}
-		if (locked_n <= 10U || locked_n % 10U == 0U || llabs(err) > 200)
+		/* the console is a polled 115200 Bd UART: every line blocks this thread ~8 ms */
+		if (locked_n <= 10U || locked_n % 60U == 0U || llabs(err) > 200)
 		printk("PPS %u: err %+6lld ns  rate %+9.1f ppb  xtal %+.3f ppm  fix=%d sats=%d%s\n",
 		       cnt, (long long)err, rate, ppm, nmea_fix(), nmea_sats(), have_rmc ? "" : " (no RMC)");
 		if (locked_n > 60U && (locked_n - 60U) % 60U == 0U) {

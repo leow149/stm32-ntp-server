@@ -9,6 +9,9 @@ struct ntp_counters {
 	uint32_t rx, tx, bad, unsync, rx_hw, rx_sw, tx_hw;
 	uint32_t xleave;        /* interleaved responses */
 	uint32_t xleave_nots;   /* interleaved request, no HW TX timestamp: answered basic */
+	uint32_t late_ts;       /* replies stamped in the Ethernet driver right before DMA */
+	uint32_t tx_res_big;    /* TX residuals over 1 ms (not in the RMS) */
+	uint32_t ratelimited;   /* requests dropped by the per-client rate limit */
 	int32_t tx_corr_ns;
 	float tx_res_rms_ns;    /* last 60 s window */
 	int32_t tx_res_max_ns;

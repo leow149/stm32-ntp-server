@@ -56,10 +56,12 @@ static int scan(const struct flash_area *fa)
 
 	memset(have, 0, sizeof(have));
 	for (off = REC_SIZE; off + REC_SIZE <= fa->fa_size; off += REC_SIZE) {
-		int ret = flash_area_read(fa, off, &r, sizeof(r));
-
-		if (ret != 0) {
-			return ret;
+		/* a slot whose programming was interrupted (power loss) reads back with an ECC
+		 * error: skip it, the log continues after it
+		 */
+		if (flash_area_read(fa, off, &r, sizeof(r)) != 0) {
+			printk("storage: unreadable record at 0x%x skipped\n", off);
+			continue;
 		}
 		if (r.magic == 0xFFFFFFFFU) {
 			break; /* erased: end of the log */
@@ -118,8 +120,11 @@ int storage_iid_get(uint8_t *secret, size_t len)
 	k_mutex_lock(&lock, K_FOREVER);
 	ret = open_scanned(&fa);
 	if (ret == 0) {
-		ret = flash_area_read(fa, 0, &rec, sizeof(rec));
-		if (ret == 0 && (rec.magic != IID_MAGIC || rec.magic_inv != ~IID_MAGIC)) {
+		/* unreadable (interrupted compaction) counts as missing: a new secret is better
+		 * than none (the IPv6 interface IDs change once)
+		 */
+		if (flash_area_read(fa, 0, &rec, sizeof(rec)) != 0 ||
+		    rec.magic != IID_MAGIC || rec.magic_inv != ~IID_MAGIC) {
 			memset(&rec, 0, sizeof(rec));
 			rec.magic = IID_MAGIC;
 			rec.magic_inv = ~IID_MAGIC;
@@ -179,7 +184,12 @@ int storage_put(uint8_t type, const void *data)
 		}
 		latest[type] = r;
 		have[type] = true;
-		if (next_off + REC_SIZE > fa->fa_size) {
+		ret = -ENOSPC;
+		while (ret != 0 && next_off + REC_SIZE <= fa->fa_size) {
+			ret = flash_area_write(fa, next_off, &r, sizeof(r));
+			next_off += REC_SIZE; /* a failed slot is skipped too */
+		}
+		if (ret != 0) {
 			struct iid_rec iid;
 
 			ret = flash_area_read(fa, 0, &iid, sizeof(iid));
@@ -187,9 +197,6 @@ int storage_put(uint8_t type, const void *data)
 				ret = compact(fa, &iid); /* also writes the new record */
 			}
 			memset(&iid, 0, sizeof(iid));
-		} else {
-			ret = flash_area_write(fa, next_off, &r, sizeof(r));
-			next_off += REC_SIZE;
 		}
 out:
 		flash_area_close(fa);

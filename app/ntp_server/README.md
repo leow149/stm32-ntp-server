@@ -148,3 +148,33 @@ The prediction error is tracked on data the model has not seen.
   offset vs GPS while locked, ~6 h average; about +0.3 to +0.7 ms here from DSL asymmetry).
 - The die sensor is in the STM32, the crystal on the ST-LINK part of the board: same PCB, so the die
   temperature is a lagging proxy. The dashboard shows frequency vs temperature with the model curve.
+
+## Review fixes (2026-12-19)
+
+- **Basic-mode transmit timestamp:** the PTP clock is now read in the Ethernet driver right
+  before the DMA starts (`eth_stm32_tx_frame_hook`, fork commit d4b9d4f on `leow149/zephyr`
+  `ntp-board`), and the UDP checksum is fixed up incrementally. Before, it was read before
+  `sendto()`; at a normal request rate the network stack runs cold from flash and its latency
+  was 100-300 us with as much jitter. Measured: hook to MAC TX timestamp a steady ~4 us,
+  residual 0.14-0.24 us RMS (was 150-270 us). The residual must be computed against the value
+  the hook wrote: the net_pkt still holds the early estimate.
+- **Leap seconds:** `leap.c` takes the announcement from the receiver (UBX-NAV-TIMELS), else
+  from the upstream majority; LI is set only during the last day; the step is exact
+  (`timebase_step`). While the PPS labels disagree with the clock the server answers
+  unsynchronised.
+- **Shared state:** the servo and the fallback each own their state and publish a copy
+  (`servo_get`, `upstream_get_state`); nobody writes another module's state. All clock steps go
+  through `timebase_step` (hardware add/subtract below 1 s, read-add-write with interrupts off
+  above). The NTP fallback steers properly when GPS never locked (it used to step every poll).
+- **Robustness:** HTTP connections are limited to 5 s in total (a slow client used to block the
+  web thread until the watchdog reset the board); the survey reset needs the header
+  `X-Ntp-Dashboard: 1` (cross-site pages cannot send it); unreadable storage records are
+  skipped instead of disabling storage; per-client NTP rate limit (burst 32, 2/s); watchdog
+  also covers the GNSS RX and tempco threads; interleaved entries from before a clock step are
+  void; NTP era pivot (2036).
+- **RAM:** history packed and keyed on the clock, `/log` streamed from the ring: 270 -> 234 KB.
+  `CONFIG_NET_MAX_CONN` counts all bound sockets (UDP too): 10 was too few, keep 24.
+- **LTO** (`CONFIG_LTO`): flash 244 -> 225 KB, same RAM. Costs: a longer build (~4.5 min),
+  less useful stack traces, and a weak function can in principle be replaced by its default
+  under LTO; the app's driver hook is checked live by the `late` counter in the NTP statistics
+  (`/log`, status.json) which must follow `tx`.

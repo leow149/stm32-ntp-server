@@ -9,6 +9,7 @@
  *   servo.c    PI loop: PPS (+ qErr from gnss) -> PTP clock step / phase jump / rate (timebase.c)
  *   tempco.c   crystal temperature model, steers the rate in holdover (no PPS)
  *   upstream.c NTP fallback: steers the PTP clock when PPS and holdover are gone, monitors otherwise
+ *   leap.c     leap second announcement (GNSS NAV-TIMELS, upstream vote) and execution
  *   reference.c  which reference the server announces (GPS, holdover, upstream, none)
  *   ntp.c      NTP server (HW timestamps, interleaved mode) serving the PTP clock
  *   web.c      HTTP dashboard/metrics/JSON (status.c, metrics.c, history.c, webbuf.c)
@@ -29,6 +30,8 @@
 #include "ntp.h"
 #include "web.h"
 #include "upstream.h"
+#include "leap.h"
+#include "timebase.h"
 
 int main(void)
 {
@@ -50,10 +53,12 @@ int main(void)
 	while (true) {
 		bool healthy;
 
+
 		k_sleep(K_SECONDS(1));
 		healthy = health_tick();
 		fwupdate_tick(healthy);
 		netcfg_tick();
+		leap_tick();
 
 		if (++tick % 60U != 0U) {
 			continue;
@@ -64,10 +69,12 @@ int main(void)
 
 		printk("status: link %s, IPv4 %s", net_if_is_up(iface) ? "up" : "down",
 		       a4 ? net_addr_ntop(NET_AF_INET, a4, buf, sizeof(buf)) : "-");
+		struct servo_state sv;
+
+		servo_get(&sv);
 		printk(", IPv6 %s | servo stepped %d locked %u s, err %lld ns, rate %.1f ppb\n",
 		       a6 ? net_addr_ntop(NET_AF_INET6, a6, buf, sizeof(buf)) : "-",
-		       servo.stepped, servo.locked_n, (long long)servo.last_err_ns,
-		       servo.rate_ppb);
+		       sv.stepped, sv.locked_n, (long long)sv.last_err_ns, timebase_rate_ppb());
 	}
 	return 0;
 }

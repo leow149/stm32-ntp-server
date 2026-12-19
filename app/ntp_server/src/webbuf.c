@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "web_priv.h"
+#include "health.h"
 #include "servo.h"
 #include "ntp.h"
 #include "reference.h"
@@ -22,7 +23,14 @@ void wflush(struct wbuf *w)
 	size_t off = 0;
 
 	while (off < w->n && !w->err) {
-		ssize_t r = zsock_send(w->fd, w->b + off, w->n - off, 0);
+		ssize_t r;
+
+		health_beat(HB_WEB);
+		if (k_uptime_get() > w->deadline_ms) {
+			w->err = true; /* slow reader: give up instead of blocking the web thread */
+			break;
+		}
+		r = zsock_send(w->fd, w->b + off, w->n - off, 0);
 
 		if (r <= 0) {
 			w->err = true;
@@ -83,7 +91,10 @@ void take_snap(struct snap *s)
 	gps_get(&s->fix, &s->sats, &s->nmea_lines, &s->nmea_bad);
 	gnss_get(&s->g);
 	tempco_get(&s->tc);
-	s->pps_age_ms = servo.last_pps_ms ? k_uptime_get() - servo.last_pps_ms : -1;
+	servo_get(&s->sv);
+	s->sv.rate_ppb = timebase_rate_ppb();
+	upstream_get_state(&s->fb);
+	s->pps_age_ms = s->sv.last_pps_ms ? k_uptime_get() - s->sv.last_pps_ms : -1;
 	s->nup = upstream_get(s->up, MAX_UP);
 	s->ncl = ntp_get_clients(s->cl, MAX_CL);
 	s->have_min = hist_last_minute(&s->min_rms, &s->min_max);

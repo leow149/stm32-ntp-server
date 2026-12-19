@@ -9,7 +9,7 @@
  * Decoded: TIM-TP (qErr of the next PPS edge, used by the servo), NAV-SAT (sky view),
  * MON-RF (noise/AGC/jamming), SEC-SIG (jamming/spoofing), TIM-SVIN (survey-in), MON-VER.
  * Timing mode: survey-in once, then fixed position; the surveyed position is kept in the
- * Nucleo's flash (partition "gnss-pos") and applied as fixed position at every boot.
+ * Nucleo's flash (storage record STORAGE_POS) and applied as fixed position at every boot.
  */
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
@@ -23,6 +23,7 @@
 #include "gnss_priv.h"
 #include "nmea.h"
 #include "history.h"
+#include "health.h"
 
 static const struct device *const gps = DEVICE_DT_GET(DT_NODELABEL(lpuart1));
 
@@ -119,6 +120,9 @@ int gnss_valset(const struct kv *kv, int n)
 	for (int i = 0; i < n; i++) {
 		int sz = key_size(kv[i].key);
 
+		if (len + 4U + (size_t)sz > sizeof(pl)) {
+			return -1;
+		}
 		sys_put_le32(kv[i].key, &pl[len]);
 		len += 4;
 		for (int j = 0; j < sz; j++) {
@@ -167,6 +171,45 @@ static void on_tim_tp(const uint8_t *p, uint16_t len)
 	gnss_gi.tim_tp++;
 	gnss_gi.tp_flags = tp.flags;
 	k_spin_unlock(&gnss_lock, k);
+}
+
+/* UBX-NAV-TIMELS: current GPS-UTC offset and the next leap second */
+static struct {
+	int64_t rx_ms;
+	int32_t to_event_s;
+	int8_t curr, change;
+	bool valid_curr, valid_event;
+} ls;
+
+static void on_nav_timels(const uint8_t *p, uint16_t len)
+{
+	if (len < 24) {
+		return;
+	}
+	K_SPINLOCK(&gnss_lock) {
+		ls.rx_ms = k_uptime_get();
+		ls.curr = (int8_t)p[5];
+		ls.change = (int8_t)p[7];
+		ls.to_event_s = (int32_t)sys_get_le32(p + 8);
+		ls.valid_curr = (p[23] & 0x01U) != 0U;
+		ls.valid_event = (p[23] & 0x02U) != 0U;
+	}
+}
+
+bool gnss_leap(int8_t *change, int32_t *to_event_s)
+{
+	bool ok = false;
+
+	K_SPINLOCK(&gnss_lock) {
+		int64_t age = k_uptime_get() - ls.rx_ms;
+
+		if (ls.rx_ms != 0 && ls.valid_event && age < 600000) {
+			*change = ls.change;
+			*to_event_s = ls.to_event_s - (int32_t)(age / 1000);
+			ok = true;
+		}
+	}
+	return ok;
 }
 
 static void on_nav_sat(const uint8_t *p, uint16_t len)
@@ -303,8 +346,11 @@ static void on_mon_ver(const uint8_t *p, uint16_t len)
 
 static void ubx_dispatch(uint8_t cls, uint8_t id, const uint8_t *p, uint16_t len)
 {
-	gnss_gi.ubx_frames++;
+	K_SPINLOCK(&gnss_lock) {
+		gnss_gi.ubx_frames++;
+	}
 	switch ((cls << 8) | id) {
+	case 0x0126: on_nav_timels(p, len); break;
 	case 0x0D01: on_tim_tp(p, len); break;
 	case 0x0D04: on_tim_svin(p, len); break;
 	case 0x0135: on_nav_sat(p, len); break;
@@ -314,10 +360,12 @@ static void ubx_dispatch(uint8_t cls, uint8_t id, const uint8_t *p, uint16_t len
 	case 0x0501: case 0x0500:
 		if (len >= 2 && p[0] == ack_cls && p[1] == ack_id) {
 			ack_res = id == 0x01;
-			if (id == 0x01) {
-				gnss_gi.acks++;
-			} else {
-				gnss_gi.naks++;
+			K_SPINLOCK(&gnss_lock) {
+				if (id == 0x01) {
+					gnss_gi.acks++;
+				} else {
+					gnss_gi.naks++;
+				}
 			}
 			k_sem_give(&ack_sem);
 		}
@@ -352,6 +400,7 @@ static void gnss_rx_thread(void)
 	uart_irq_callback_user_data_set(gps, uart_cb, NULL);
 	uart_irq_rx_enable(gps);
 	while (true) {
+		health_beat(HB_GNSS_RX);
 		k_sem_take(&rx_sem, K_MSEC(500));
 		while (ring_buf_get(&rx_rb, &c, 1) == 1) {
 			switch (st) {
@@ -438,13 +487,23 @@ int gnss_qerr_for(uint32_t edge_ms, int32_t *qerr_ps, uint32_t *tow_ms)
 /* seconds to add to UTC to get the time scale TIM-TP's tow is in (mod 60) */
 uint32_t tp_tow_offset_s(void)
 {
-	if (tp.flags & 1U) {
+	uint8_t flags, ref;
+	uint32_t gps_utc = 18U; /* leap seconds as of 2017, until NAV-TIMELS has been seen */
+
+	K_SPINLOCK(&gnss_lock) {
+		flags = tp.flags;
+		ref = tp.ref;
+		if (ls.valid_curr && ls.curr > 0) {
+			gps_utc = (uint32_t)ls.curr;
+		}
+	}
+	if (flags & 1U) {
 		return 0U; /* UTC */
 	}
-	switch (tp.ref & 0x0FU) {
-	case 0: case 3: return 18U; /* GPS, Galileo (leap seconds as of 2017) */
-	case 2: return 4U;          /* BeiDou = GPS - 14 s */
-	default: return 0U;         /* GLONASS = UTC + 3 h */
+	switch (ref & 0x0FU) {
+	case 0: case 3: return gps_utc;         /* GPS, Galileo */
+	case 2: return gps_utc - 14U;           /* BeiDou = GPS - 14 s */
+	default: return 0U;                     /* GLONASS = UTC + 3 h */
 	}
 }
 

@@ -18,9 +18,11 @@ struct servo_state {
 	float qerr_ns;          /* TIM-TP quantisation error applied to the last PPS */
 	uint32_t qerr_applied, qerr_missing, tow_mismatch;
 	float rms_used, rms_plus, rms_minus; /* last stats window: err as used, err +/- qErr */
+	uint8_t pending;        /* consecutive seconds disagreeing with the clock (step pending) */
 };
 
-extern volatile struct servo_state servo;
+/* consistent copy of the state, published by the servo thread once per second */
+void servo_get(struct servo_state *out);
 
 #define PPS_LOST_MS 30000   /* PPS older than this: holdover */
 

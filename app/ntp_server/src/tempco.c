@@ -23,6 +23,7 @@
 #include "upstream.h"
 #include "storage.h"
 #include "history.h"
+#include "health.h"
 
 #define T0_C        40.0
 #define TAU_MIN     4320.0     /* forgetting time constant: 3 days of minute samples */
@@ -137,9 +138,9 @@ static void add_sample(double t, double y)
 	k_spin_unlock(&lock, k);
 }
 
-void tempco_add_pps(double freq_ppb)
+void tempco_add_pps(double freq_ppb, uint32_t locked_n)
 {
-	if (servo.locked_n < 300U) {
+	if (locked_n < 300U) {
 		return; /* servo still settling after boot or a step */
 	}
 	k_spinlock_key_t k = k_spin_lock(&lock);
@@ -147,11 +148,6 @@ void tempco_add_pps(double freq_ppb)
 	pps_sum += freq_ppb;
 	pps_n++;
 	k_spin_unlock(&lock, k);
-}
-
-float tempco_temp(void)
-{
-	return temp_c;
 }
 
 bool tempco_predict(double *freq_ppb)
@@ -179,14 +175,20 @@ static double sigma_ppb(void)
 
 int64_t holdover_err_ns(int64_t age_ms)
 {
-	return llabs(servo.last_err_ns) + (int64_t)(sigma_ppb() * (double)age_ms / 1000.0);
+	struct servo_state sv;
+
+	servo_get(&sv);
+	return llabs(sv.last_err_ns) + (int64_t)(sigma_ppb() * (double)age_ms / 1000.0);
 }
 
 bool holdover_ok(void)
 {
-	int64_t age_ms = k_uptime_get() - servo.last_pps_ms;
+	struct servo_state sv;
 
-	return servo.stepped && servo.last_pps_ms != 0 && servo.locked_n >= 60U &&
+	servo_get(&sv);
+	int64_t age_ms = k_uptime_get() - sv.last_pps_ms;
+
+	return sv.stepped && sv.last_pps_ms != 0 && sv.locked_n >= 60U &&
 	       holdover_err_ns(age_ms) < HOLDOVER_ERR_MAX_NS;
 }
 
@@ -252,6 +254,7 @@ static void tempco_main(void)
 		return;
 	}
 	while (true) {
+		health_beat(HB_TEMPCO);
 		struct sensor_value v;
 
 		k_sleep(K_SECONDS(1));

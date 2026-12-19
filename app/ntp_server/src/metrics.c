@@ -16,7 +16,7 @@ static void mh(struct wbuf *w, const char *name, const char *type, const char *h
 static void send_tempco_metrics(struct wbuf *w)
 {
 	const struct tempco_info *t = &web_snap.tc;
-	int64_t age_ms = servo.last_pps_ms ? k_uptime_get() - servo.last_pps_ms : -1;
+	int64_t age_ms = web_snap.sv.last_pps_ms ? k_uptime_get() - web_snap.sv.last_pps_ms : -1;
 
 	if (!isnan(t->temp_c)) {
 		mh(w, "die_temperature_celsius", "gauge", "STM32 die temperature (crystal proxy)");
@@ -44,9 +44,9 @@ static void send_tempco_metrics(struct wbuf *w)
 		wpr(w, "ntpnucleo_holdover_error_estimate_seconds %.9f\n",
 		    holdover_err_ns(age_ms) / 1e9);
 	}
-	if (fb.have_bias) {
+	if (web_snap.fb.have_bias) {
 		mh(w, "upstream_bias_seconds", "gauge", "Learnt upstream offset vs GPS, removed in fallback");
-		wpr(w, "ntpnucleo_upstream_bias_seconds %.9f\n", fb.bias_ns / 1e9);
+		wpr(w, "ntpnucleo_upstream_bias_seconds %.9f\n", web_snap.fb.bias_ns / 1e9);
 	}
 }
 
@@ -108,11 +108,11 @@ static void send_gnss_metrics(struct wbuf *w)
 		wpr(w, "ntpnucleo_gnss_fixed_position_accuracy_meters %.3f\n", (double)g->fixed_acc_m);
 	}
 	mh(w, "pps_qerr_seconds", "gauge", "TIM-TP quantisation error applied to the last PPS edge");
-	wpr(w, "ntpnucleo_pps_qerr_seconds %.12f\n", (double)servo.qerr_ns / 1e9);
+	wpr(w, "ntpnucleo_pps_qerr_seconds %.12f\n", (double)web_snap.sv.qerr_ns / 1e9);
 	mh(w, "pps_qerr_applied_total", "counter", "PPS edges corrected by qErr");
-	wpr(w, "ntpnucleo_pps_qerr_applied_total %u\n", servo.qerr_applied);
+	wpr(w, "ntpnucleo_pps_qerr_applied_total %u\n", web_snap.sv.qerr_applied);
 	mh(w, "pps_qerr_missing_total", "counter", "PPS edges without a matching TIM-TP");
-	wpr(w, "ntpnucleo_pps_qerr_missing_total %u\n", servo.qerr_missing);
+	wpr(w, "ntpnucleo_pps_qerr_missing_total %u\n", web_snap.sv.qerr_missing);
 }
 
 void send_metrics(struct wbuf *w)
@@ -140,15 +140,15 @@ void send_metrics(struct wbuf *w)
 	wpr(w, "ntpnucleo_root_dispersion_seconds %.6f\n", s->ref.disp_us / 1e6);
 
 	mh(w, "clock_stepped", "gauge", "1 once the clock has been set to UTC");
-	wpr(w, "ntpnucleo_clock_stepped %d\n", servo.stepped ? 1 : 0);
+	wpr(w, "ntpnucleo_clock_stepped %d\n", web_snap.sv.stepped ? 1 : 0);
 	mh(w, "clock_steps_total", "counter", "Clock steps since boot");
-	wpr(w, "ntpnucleo_clock_steps_total %u\n", servo.steps);
+	wpr(w, "ntpnucleo_clock_steps_total %u\n", web_snap.sv.steps);
 	mh(w, "clock_phase_jumps_total", "counter", "Phase jumps (20 us .. 0.5 ms) since boot");
-	wpr(w, "ntpnucleo_clock_phase_jumps_total %u\n", servo.jumps);
+	wpr(w, "ntpnucleo_clock_phase_jumps_total %u\n", web_snap.sv.jumps);
 	mh(w, "pps_outliers_total", "counter", "PPS seconds dropped as outliers (inconsistent single seconds)");
-	wpr(w, "ntpnucleo_pps_outliers_total %u\n", servo.outliers);
+	wpr(w, "ntpnucleo_pps_outliers_total %u\n", web_snap.sv.outliers);
 	mh(w, "pps_offset_seconds", "gauge", "Last PPS phase error (clock - GPS)");
-	wpr(w, "ntpnucleo_pps_offset_seconds %.9f\n", servo.last_err_ns / 1e9);
+	wpr(w, "ntpnucleo_pps_offset_seconds %.9f\n", web_snap.sv.last_err_ns / 1e9);
 	if (s->have_min) {
 		mh(w, "pps_rms_offset_seconds", "gauge", "RMS PPS error over the last full minute");
 		wpr(w, "ntpnucleo_pps_rms_offset_seconds %.9f\n", (double)s->min_rms / 1e9);
@@ -158,11 +158,11 @@ void send_metrics(struct wbuf *w)
 	mh(w, "pps_age_seconds", "gauge", "Seconds since the last disciplined PPS (-1 never)");
 	wpr(w, "ntpnucleo_pps_age_seconds %.1f\n", s->pps_age_ms < 0 ? -1.0 : s->pps_age_ms / 1e3);
 	mh(w, "pps_locked_seconds", "gauge", "Consecutive disciplined seconds");
-	wpr(w, "ntpnucleo_pps_locked_seconds %u\n", servo.locked_n);
+	wpr(w, "ntpnucleo_pps_locked_seconds %u\n", web_snap.sv.locked_n);
 	mh(w, "frequency_ppb", "gauge", "Rate correction applied to the PTP clock");
-	wpr(w, "ntpnucleo_frequency_ppb %.1f\n", servo.rate_ppb);
+	wpr(w, "ntpnucleo_frequency_ppb %.1f\n", web_snap.sv.rate_ppb);
 	mh(w, "crystal_offset_ppm", "gauge", "Measured HSE crystal offset");
-	wpr(w, "ntpnucleo_crystal_offset_ppm %.3f\n", servo.xtal_ppm);
+	wpr(w, "ntpnucleo_crystal_offset_ppm %.3f\n", web_snap.sv.xtal_ppm);
 
 	mh(w, "gnss_fix_quality", "gauge", "NMEA GGA fix quality (0 none)");
 	wpr(w, "ntpnucleo_gnss_fix_quality %d\n", s->fix);
@@ -184,6 +184,14 @@ void send_metrics(struct wbuf *w)
 	mh(w, "ntp_interleaved_fallback_total", "counter",
 	   "Interleaved requests answered in basic mode (no HW TX timestamp)");
 	wpr(w, "ntpnucleo_ntp_interleaved_fallback_total %u\n", s->nc.xleave_nots);
+	mh(w, "ntp_late_tx_timestamps_total", "counter",
+	   "Basic-mode replies stamped in the Ethernet driver right before DMA (should follow tx)");
+	wpr(w, "ntpnucleo_ntp_late_tx_timestamps_total %u\n", s->nc.late_ts);
+	mh(w, "ntp_tx_residual_over_1ms_total", "counter",
+	   "Replies whose HW TX timestamp was more than 1 ms off the written one");
+	wpr(w, "ntpnucleo_ntp_tx_residual_over_1ms_total %u\n", s->nc.tx_res_big);
+	mh(w, "ntp_ratelimited_total", "counter", "Requests dropped by the per-client rate limit");
+	wpr(w, "ntpnucleo_ntp_ratelimited_total %u\n", s->nc.ratelimited);
 	mh(w, "ntp_bad_total", "counter", "Ignored packets (not client mode or short)");
 	wpr(w, "ntpnucleo_ntp_bad_total %u\n", s->nc.bad);
 	mh(w, "ntp_unsync_responses_total", "counter", "Responses sent while unsynchronised");
@@ -214,13 +222,13 @@ void send_metrics(struct wbuf *w)
 	wpr(w, "ntpnucleo_ntp_clients_active %d\n", active);
 
 	mh(w, "fallback_active", "gauge", "1 while the NTP fallback steers the clock (PPS lost)");
-	wpr(w, "ntpnucleo_fallback_active %d\n", fb.active ? 1 : 0);
+	wpr(w, "ntpnucleo_fallback_active %d\n", web_snap.fb.active ? 1 : 0);
 	mh(w, "upstream_servers", "gauge", "Servers in the last combined upstream estimate");
-	wpr(w, "ntpnucleo_upstream_servers %u\n", fb.nservers);
-	if (fb.nservers > 0U) {
+	wpr(w, "ntpnucleo_upstream_servers %u\n", web_snap.fb.nservers);
+	if (web_snap.fb.nservers > 0U) {
 		mh(w, "upstream_offset_seconds", "gauge",
 		   "Combined upstream offset (upstream - our clock); GPS vs NTP while PPS is good");
-		wpr(w, "ntpnucleo_upstream_offset_seconds %.9f\n", fb.offset_ns / 1e9);
+		wpr(w, "ntpnucleo_upstream_offset_seconds %.9f\n", web_snap.fb.offset_ns / 1e9);
 	}
 	mh(w, "upstream_source_offset_seconds", "gauge", "Best-sample offset per upstream server");
 	for (int i = 0; i < s->nup; i++) {

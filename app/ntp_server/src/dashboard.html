@@ -271,12 +271,16 @@ function dataTable(el, xs, ys, n, fmtT, fmtV, head) {
 
 /* ---- data ---- */
 let hist = null, last = null, prevRx = null, histAt = 0;
-function drawHist() {
+function drawSec() {
   if (!hist) return;
   const xs = hist.err.map((_, i) => hist.t0 + i);
   lineChart($("c-sec"), xs, hist.err, {label: "PPS phase error, last hour", symmetric: true, minSpan: 20,
     tick: v => v.toFixed(0), val: v => sgn(v, a => a + " ns"), time: hhmmss});
   dataTable($("d-sec"), xs, hist.err, 10, hhmmss, v => sgn(v, a => a + " ns"), "Error");
+}
+function drawHist() {
+  if (!hist) return;
+  drawSec();
   const mx = hist.min.map((_, i) => (hist.m0 + i) * 60);
   const rms = hist.min.map(m => m ? m[0] : null), rate = hist.min.map(m => m ? m[2] : null);
   lineChart($("c-rms"), mx, rms, {label: "PPS error RMS per minute", zeroBase: true, minSpan: 10,
@@ -424,10 +428,10 @@ function renderRx(g) {
 }
 $("svin-restart").addEventListener("click", async () => {
   if (!confirm("Erase the surveyed position and the sky map and start a new survey-in (at least 24 h)? The PPS is disturbed for a few seconds.")) return;
-  try { await fetch("/survey/restart", {method: "POST"}); $("svin-msg").textContent = "survey restarted"; skyAt = 0; }
+  try { await fetch("/survey/restart", {method: "POST", headers: {"X-Ntp-Dashboard": "1"}}); $("svin-msg").textContent = "survey restarted"; skyAt = 0; }
   catch (e) { $("svin-msg").textContent = "failed"; }
 });
-let skyAt = 0;
+let skyAt = 0, skyDrawn = 0;
 function render(s) {
   const fbOn = s.fallback.active;
   let cls, label;
@@ -495,8 +499,10 @@ async function tick() {
   try {
     const s = await (await fetch("/status.json", {cache: "no-store"})).json();
     last = s; render(s); $("conn").textContent = ""; $("conn").className = "sub";
-    if (Date.now() - skyAt > 30000) { skyAt = Date.now(); sky = await (await fetch("/sky.json", {cache: "no-store"})).json(); }
-    drawSky();
+    if (Date.now() - skyAt > 30000) {
+      skyAt = Date.now(); sky = await (await fetch("/sky.json", {cache: "no-store"})).json(); skyDrawn = 0;
+    }
+    if (Date.now() - skyDrawn > 10000) { skyDrawn = Date.now(); drawSky(); } /* satellites move slowly */
     if (Date.now() - histAt > 30000) {
       histAt = Date.now();
       hist = await (await fetch("/history.json", {cache: "no-store"})).json();
@@ -506,14 +512,15 @@ async function tick() {
       const t = s.now - Math.round(s.servo.pps_age_ms / 1000), idx = t - hist.t0;
       if (idx >= hist.err.length) { const sh = idx - hist.err.length + 1; hist.err.splice(0, sh); hist.t0 += sh; for (let k = 0; k < sh; k++) hist.err.push(null); }
       if (t - hist.t0 >= 0) hist.err[t - hist.t0] = s.servo.err_ns;
-      drawHist();
+      drawSec(); /* only the hour chart changes between history fetches */
     }
   } catch (e) {
     $("conn").textContent = "connection lost, retrying…"; $("conn").className = "sub err";
   }
+  setTimeout(tick, 2000); /* chained: a slow answer never stacks requests */
 }
-window.addEventListener("resize", drawHist);
-tick(); setInterval(tick, 2000);
+window.addEventListener("resize", () => { drawHist(); drawSky(); });
+tick();
 </script>
 </body>
 </html>

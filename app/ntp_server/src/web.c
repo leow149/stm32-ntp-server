@@ -5,6 +5,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/net/socket.h>
 #include <string.h>
+#include <strings.h>
 
 #include "web.h"
 #include "web_priv.h"
@@ -12,6 +13,7 @@
 #include "gnss.h"
 
 #define HTTP_PORT  80
+#define CONN_MS    5000  /* whole connection, request and response */
 
 static const uint8_t dashboard_gz[] = {
 #include "dashboard.html.gz.inc"
@@ -23,19 +25,37 @@ static void hdr(struct wbuf *w, const char *status, const char *type, const char
 	    "Connection: close\r\n\r\n", status, type, extra);
 }
 
+/* case-insensitive search for a header line "name: value" */
+static bool has_header(const char *req, const char *line)
+{
+	size_t n = strlen(line);
+
+	for (const char *p = strstr(req, "\r\n"); p != NULL; p = strstr(p + 2, "\r\n")) {
+		if (strncasecmp(p + 2, line, n) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static void serve(int fd)
 {
 	static struct wbuf w;
 	char req[768];
 	size_t n = 0;
 	char *path, *end;
-	struct zsock_timeval tv = {.tv_sec = 3};
+	struct zsock_timeval tv = {.tv_sec = 1};
+	int64_t deadline = k_uptime_get() + CONN_MS;
 
 	(void)zsock_setsockopt(fd, ZSOCK_SOL_SOCKET, ZSOCK_SO_RCVTIMEO, &tv, sizeof(tv));
 	(void)zsock_setsockopt(fd, ZSOCK_SOL_SOCKET, ZSOCK_SO_SNDTIMEO, &tv, sizeof(tv));
-	while (n < sizeof(req) - 1) {
+	while (n < sizeof(req) - 1 && k_uptime_get() < deadline) {
 		ssize_t r = zsock_recv(fd, req + n, sizeof(req) - 1 - n, 0);
 
+		health_beat(HB_WEB);
+		if (r < 0 && errno == EAGAIN) {
+			continue; /* 1 s receive timeout; the deadline bounds the whole wait */
+		}
 		if (r <= 0) {
 			break;
 		}
@@ -46,8 +66,16 @@ static void serve(int fd)
 		}
 	}
 	req[n] = '\0';
-	w = (struct wbuf){.fd = fd};
+	w = (struct wbuf){.fd = fd, .deadline_ms = deadline};
 	if (strncmp(req, "POST /survey/restart ", 21) == 0) {
+		/* a custom header makes browsers ask (CORS preflight, never answered) before
+		 * sending it from another site: only the dashboard itself can trigger this
+		 */
+		if (!has_header(req, "X-Ntp-Dashboard: 1")) {
+			hdr(&w, "403 Forbidden", "text/plain", "");
+			wflush(&w);
+			return;
+		}
 		gnss_survey_restart();
 		hdr(&w, "200 OK", "application/json", "");
 		wpr(&w, "{\"ok\":true}");

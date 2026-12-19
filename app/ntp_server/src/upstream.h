@@ -19,7 +19,8 @@ struct fallback_state {
 	bool have_bias;
 };
 
-extern volatile struct fallback_state fb;
+/* consistent copy, published after every poll */
+void upstream_get_state(struct fallback_state *out);
 
 struct up_info {
 	const char *name;

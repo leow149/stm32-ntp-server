@@ -6,7 +6,7 @@
 #include <stdbool.h>
 
 /* Threads that must call health_beat() regularly or the watchdog is no longer fed. */
-enum hb_id { HB_SERVO, HB_NTP, HB_UPSTREAM, HB_WEB, HB_GNSS, HB_COUNT };
+enum hb_id { HB_SERVO, HB_NTP, HB_UPSTREAM, HB_WEB, HB_GNSS, HB_GNSS_RX, HB_TEMPCO, HB_COUNT };
 
 void health_beat(enum hb_id id);
 void health_init(void);            /* print + clear the reset cause, start the watchdog */

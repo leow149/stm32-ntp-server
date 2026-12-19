@@ -67,7 +67,7 @@ static void configure(void)
 	static const struct { uint32_t key; uint8_t rate; const char *name; } out[] = {
 		{K_MSGOUT_TIM_TP, 1, "TIM-TP"}, {K_MSGOUT_NAV_SAT, 2, "NAV-SAT"},
 		{K_MSGOUT_MON_RF, 4, "MON-RF"}, {K_MSGOUT_SEC_SIG, 4, "SEC-SIG"},
-		{K_MSGOUT_TIM_SVIN, 4, "TIM-SVIN"},
+		{K_MSGOUT_TIM_SVIN, 4, "TIM-SVIN"}, {K_MSGOUT_NAV_TIMELS, 60, "NAV-TIMELS"},
 	};
 	struct pos_rec r;
 	uint64_t mode = 0;
@@ -77,10 +77,14 @@ static void configure(void)
 	gnss_send_ubx(0x0A, 0x04, NULL, 0);
 	if (k_sem_take(&gnss_ver_sem, K_MSEC(1500)) != 0) {
 		printk("gnss: no answer to MON-VER poll: is F10T RX wired to D1?\n");
-		gnss_gi.tx_ok = false;
+		K_SPINLOCK(&gnss_lock) {
+			gnss_gi.tx_ok = false;
+		}
 		return;
 	}
-	gnss_gi.tx_ok = true;
+	K_SPINLOCK(&gnss_lock) {
+		gnss_gi.tx_ok = true;
+	}
 	printk("gnss: %s / %s\n", gnss_gi.ver, gnss_gi.fwver);
 	for (size_t i = 0; i < ARRAY_SIZE(out); i++) {
 		const struct kv kv = {out[i].key, out[i].rate};
