@@ -1,0 +1,11 @@
+# toolchains / workspaces / vendor tools (rebuilt from the README)
+/zephyrproject/
+/zephyr-sdk-*/
+/stsw-link007/
+/factory_app_lwip_webserver.bin
+# build output, editor caches, captures
+build*/
+.cache/
+*.log
+uart_*.txt
+__pycache__/

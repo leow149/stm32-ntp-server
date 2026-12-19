@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ntp-nucleo</title>
+<style>
+:root {
+  --bg: #f4f4f2; --surface: #ffffff; --text: #191919; --text2: #666666; --line: #e4e4e0;
+  --grid: #ececea; --series: #257de0; --good: #0aac23; --warn: #fbb315; --crit: #dc3c3d;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111111; --surface: #191919; --text: #efefef; --text2: #9c9c9c; --line: #2c2c2c;
+    --grid: #262626; --series: #338ced; color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 40px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 16px; }
+h1 { font-size: 20px; margin: 0; font-weight: 600; }
+.sub { color: var(--text2); }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--surface); font-weight: 600; }
+.pill svg { width: 14px; height: 14px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.tile, .card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.tile { padding: 12px 14px; }
+.tile .k { color: var(--text2); font-size: 12px; }
+.tile .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.tile .d { color: var(--text2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.card { padding: 14px 14px 8px; margin-top: 14px; }
+.card h2 { font-size: 14px; margin: 0 0 2px; font-weight: 600; }
+.card .note { color: var(--text2); font-size: 12px; margin-bottom: 6px; }
+.chart { position: relative; height: 200px; }
+.chart svg { display: block; width: 100%; height: 100%; }
+.chart .tip { position: absolute; pointer-events: none; background: var(--surface); color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-size: 12px;
+  white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.15); display: none;
+  font-variant-numeric: tabular-nums; }
+.axis { fill: var(--text2); font-size: 11px; }
+.gridl { stroke: var(--grid); stroke-width: 1; }
+.zero { stroke: var(--text2); stroke-width: 1; opacity: .5; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 0 14px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
+th { text-align: left; color: var(--text2); font-weight: 500; border-bottom: 1px solid var(--line); padding: 4px 6px; }
+td { border-bottom: 1px solid var(--grid); padding: 4px 6px; }
+td.n, th.n { text-align: right; }
+details { margin: 4px 0 6px; color: var(--text2); font-size: 12px; }
+details table { margin-top: 4px; color: var(--text); }
+.err { color: var(--crit); }
+footer { color: var(--text2); font-size: 12px; margin-top: 18px; }
+a { color: var(--series); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>ntp-nucleo</h1>
+    <span class="sub">GPS-disciplined NTP server, NUCLEO-H723ZG</span>
+    <span id="pill" class="pill">loading…</span>
+    <span id="conn" class="sub"></span>
+  </header>
+
+  <section class="tiles">
+    <div class="tile"><div class="k">Serving</div><div class="v" id="t-ref">–</div><div class="d" id="t-ref-d"></div></div>
+    <div class="tile"><div class="k">PPS offset (last)</div><div class="v" id="t-err">–</div><div class="d" id="t-err-d"></div></div>
+    <div class="tile"><div class="k">Frequency correction</div><div class="v" id="t-rate">–</div><div class="d" id="t-rate-d"></div></div>
+    <div class="tile"><div class="k">GNSS</div><div class="v" id="t-gnss">–</div><div class="d" id="t-gnss-d"></div></div>
+    <div class="tile"><div class="k">NTP load</div><div class="v" id="t-load">–</div><div class="d" id="t-load-d"></div></div>
+    <div class="tile"><div class="k">Clients (15 min)</div><div class="v" id="t-cl">–</div><div class="d" id="t-cl-d"></div></div>
+    <div class="tile"><div class="k">Upstream NTP vs. GPS</div><div class="v" id="t-up">–</div><div class="d" id="t-up-d"></div></div>
+    <div class="tile"><div class="k">Uptime</div><div class="v" id="t-upt">–</div><div class="d" id="t-upt-d"></div></div>
+  </section>
+
+  <div class="card">
+    <h2>PPS phase error, last hour</h2>
+    <div class="note">Clock minus GPS pulse at each second, ns. Gaps: no PPS or no lock.</div>
+    <div class="chart" id="c-sec"></div>
+    <details><summary>Data (last 10 s)</summary><table id="d-sec"></table></details>
+  </div>
+  <div class="cols">
+    <div class="card">
+      <h2>PPS error RMS per minute, 24 h</h2>
+      <div class="note">ns</div>
+      <div class="chart" id="c-rms"></div>
+      <details><summary>Data (last 10 min)</summary><table id="d-rms"></table></details>
+    </div>
+    <div class="card">
+      <h2>Frequency correction, 24 h</h2>
+      <div class="note">ppb applied to the PTP clock (crystal offset, inverted)</div>
+      <div class="chart" id="c-rate"></div>
+      <details><summary>Data (last 10 min)</summary><table id="d-rate"></table></details>
+    </div>
+  </div>
+
+  <div class="cols">
+    <div class="card">
+      <h2>Upstream NTP servers</h2>
+      <div class="note">Fallback reference and cross-check; offset = server − our clock (best of 8 by delay)</div>
+      <table><thead><tr><th>Server</th><th>Address</th><th class="n">Stratum</th><th class="n">Offset</th><th class="n">Delay</th><th class="n">Last</th></tr></thead><tbody id="up"></tbody></table>
+    </div>
+    <div class="card">
+      <h2>Clients</h2>
+      <div class="note">Last 32 clients; interleaved = responses in xleave mode</div>
+      <table><thead><tr><th>Address</th><th class="n">Requests</th><th class="n">Interleaved</th><th class="n">Last</th></tr></thead><tbody id="cl"></tbody></table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Details</h2>
+    <table><tbody id="det"></tbody></table>
+  </div>
+  <footer><a href="/metrics">/metrics</a> · <a href="/status.json">/status.json</a> · <a href="/history.json">/history.json</a></footer>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const ICON = {
+  good: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="var(--good)"/><path d="M4.5 8.2l2.3 2.3 4.7-4.9" stroke="#fff" stroke-width="2" fill="none"/></svg>',
+  warn: '<svg viewBox="0 0 16 16"><path d="M8 1.5l7 13H1z" fill="var(--warn)"/><path d="M8 6v4M8 11.6v1" stroke="#0b0b0b" stroke-width="1.6"/></svg>',
+  crit: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="var(--crit)"/><path d="M5.3 5.3l5.4 5.4M10.7 5.3l-5.4 5.4" stroke="#fff" stroke-width="2"/></svg>'
+};
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function fmtNs(ns) {
+  if (ns === null || ns === undefined) return "–";
+  const a = Math.abs(ns);
+  if (a < 1e3) return ns.toFixed(0) + " ns";
+  if (a < 1e6) return (ns / 1e3).toFixed(a < 1e4 ? 2 : 1) + " µs";
+  if (a < 1e9) return (ns / 1e6).toFixed(a < 1e7 ? 2 : 1) + " ms";
+  return (ns / 1e9).toFixed(2) + " s";
+}
+const sgn = (v, f) => (v > 0 ? "+" : v < 0 ? "−" : "") + f(Math.abs(v));
+function fmtDur(s) {
+  if (s < 0) return "never";
+  if (s < 120) return s + " s";
+  if (s < 7200) return Math.round(s / 60) + " min";
+  if (s < 172800) return (s / 3600).toFixed(1) + " h";
+  return (s / 86400).toFixed(1) + " d";
+}
+const hhmm = t => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+const hhmmss = t => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+
+/* ---- single-series line chart with crosshair tooltip ---- */
+function niceStep(range, n) {
+  const raw = range / n, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+  return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p;
+}
+function lineChart(el, xs, ys, o) {
+  const W = el.clientWidth, H = el.clientHeight, L = 52, R = 10, T = 8, B = 22;
+  const vals = ys.filter(v => v !== null);
+  el.innerHTML = "";
+  if (!vals.length || W < 50) { el.innerHTML = '<div class="note" style="padding:40px 0;text-align:center">no data yet</div>'; return; }
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (o.symmetric) { const m = Math.max(Math.abs(lo), Math.abs(hi), o.minSpan || 1); lo = -m; hi = m; }
+  if (o.zeroBase) lo = Math.min(0, lo);
+  if (hi - lo < (o.minSpan || 1)) { const c = (hi + lo) / 2; lo = c - (o.minSpan || 1) / 2; hi = c + (o.minSpan || 1) / 2; }
+  const step = niceStep(hi - lo, 4);
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  const x0 = xs[0], x1 = xs[xs.length - 1];
+  const X = t => L + (t - x0) / Math.max(1, x1 - x0) * (W - L - R);
+  const Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  let g = "";
+  for (let v = lo; v <= hi + step / 2; v += step) {
+    g += `<line class="${Math.abs(v) < step / 1e6 && lo < 0 ? "zero" : "gridl"}" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/>`;
+    g += `<text class="axis" x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${o.tick(v)}</text>`;
+  }
+  const span = x1 - x0, tstep = [300, 600, 900, 1800, 3600, 7200, 10800, 21600].find(s => span / s <= 6) || 21600;
+  for (let t = Math.ceil(x0 / tstep) * tstep; t <= x1; t += tstep)
+    g += `<text class="axis" x="${X(t)}" y="${H - 6}" text-anchor="middle">${hhmm(t)}</text>`;
+  let d = "", pen = false;
+  for (let i = 0; i < xs.length; i++) {
+    if (ys[i] === null) { pen = false; continue; }
+    d += (pen ? "L" : "M") + X(xs[i]).toFixed(1) + " " + Y(ys[i]).toFixed(1);
+    pen = true;
+  }
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.label)}">${g}
+    <path d="${d}" fill="none" stroke="var(--series)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <line class="xh" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--text2)" stroke-width="1" visibility="hidden"/>
+    <circle class="dot" r="4" fill="var(--series)" stroke="var(--surface)" stroke-width="2" visibility="hidden"/>
+    <rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent"/></svg><div class="tip"></div>`;
+  const svg = el.querySelector("svg"), xh = svg.querySelector(".xh"), dot = svg.querySelector(".dot"), tip = el.querySelector(".tip");
+  const hide = () => { xh.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); tip.style.display = "none"; };
+  svg.addEventListener("mouseleave", hide);
+  svg.addEventListener("mousemove", ev => {
+    const r = svg.getBoundingClientRect(), mx = (ev.clientX - r.left) * W / r.width;
+    const t = x0 + (mx - L) / (W - L - R) * (x1 - x0);
+    let i = Math.round((t - x0) / Math.max(1, x1 - x0) * (xs.length - 1));
+    i = Math.max(0, Math.min(xs.length - 1, i));
+    let j = i; for (let k = 0; k < 30 && ys[j] === null; k++) j = (k % 2) ? i + (k + 1) / 2 : i - (k + 2) / 2, j = Math.max(0, Math.min(xs.length - 1, j));
+    if (ys[j] === null) { hide(); return; }
+    const px = X(xs[j]), py = Y(ys[j]);
+    xh.setAttribute("x1", px); xh.setAttribute("x2", px); xh.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", px); dot.setAttribute("cy", py); dot.setAttribute("visibility", "visible");
+    tip.innerHTML = `<b>${o.val(ys[j])}</b> · ${o.time(xs[j])}`;
+    tip.style.display = "block";
+    const tw = tip.offsetWidth;
+    tip.style.left = Math.min(Math.max(px * r.width / W - tw / 2, 0), r.width - tw) + "px";
+    tip.style.top = Math.max(py * r.height / H - 34, 0) + "px";
+  });
+}
+function dataTable(el, xs, ys, n, fmtT, fmtV, head) {
+  let h = `<tr><th>Time</th><th class="n">${head}</th></tr>`;
+  for (let i = Math.max(0, xs.length - n); i < xs.length; i++)
+    h += `<tr><td>${fmtT(xs[i])}</td><td class="n">${ys[i] === null ? "–" : fmtV(ys[i])}</td></tr>`;
+  el.innerHTML = h;
+}
+
+/* ---- data ---- */
+let hist = null, last = null, prevRx = null, histAt = 0;
+function drawHist() {
+  if (!hist) return;
+  const xs = hist.err.map((_, i) => hist.t0 + i);
+  lineChart($("c-sec"), xs, hist.err, {label: "PPS phase error, last hour", symmetric: true, minSpan: 20,
+    tick: v => v.toFixed(0), val: v => sgn(v, a => a + " ns"), time: hhmmss});
+  dataTable($("d-sec"), xs, hist.err, 10, hhmmss, v => sgn(v, a => a + " ns"), "Error");
+  const mx = hist.min.map((_, i) => (hist.m0 + i) * 60);
+  const rms = hist.min.map(m => m ? m[0] : null), rate = hist.min.map(m => m ? m[2] : null);
+  lineChart($("c-rms"), mx, rms, {label: "PPS error RMS per minute", zeroBase: true, minSpan: 10,
+    tick: v => v.toFixed(0), val: v => v.toFixed(1) + " ns", time: hhmm});
+  dataTable($("d-rms"), mx, rms, 10, hhmm, v => v.toFixed(1) + " ns", "RMS");
+  lineChart($("c-rate"), mx, rate, {label: "Frequency correction", minSpan: 20,
+    tick: v => v.toFixed(0), val: v => sgn(v, a => a.toFixed(1) + " ppb"), time: hhmm});
+  dataTable($("d-rate"), mx, rate, 10, hhmm, v => sgn(v, a => a.toFixed(1) + " ppb"), "ppb");
+}
+function render(s) {
+  const fbOn = s.fallback.active;
+  let cls, label;
+  if (!s.ref.sync) { cls = "crit"; label = "Unsynchronised"; }
+  else if (s.ref.stratum === 1) { cls = "good"; label = s.servo.pps_age_ms > 30000 ? "GPS holdover" : "Synchronised to GPS"; if (s.servo.pps_age_ms > 30000) cls = "warn"; }
+  else { cls = "warn"; label = "NTP fallback (no PPS)"; }
+  $("pill").innerHTML = ICON[cls] + esc(label);
+
+  $("t-ref").textContent = s.ref.sync ? "Stratum " + s.ref.stratum : "Stratum 16";
+  $("t-ref-d").textContent = "refid " + s.ref.refid + (s.ref.li === 1 ? " · leap insert" : s.ref.li === 2 ? " · leap delete" : "") + " · disp " + fmtNs(s.ref.disp_us * 1e3);
+  $("t-err").textContent = s.servo.stepped ? sgn(s.servo.err_ns, a => fmtNs(a)) : "–";
+  $("t-err-d").textContent = s.servo.min_rms_ns !== null ? `RMS ${s.servo.min_rms_ns.toFixed(1)} ns, max ${s.servo.min_max_ns} ns (last min)` :
+    (s.servo.pps_age_ms < 0 ? "no PPS yet" : "PPS " + fmtDur(Math.round(s.servo.pps_age_ms / 1000)) + " ago");
+  $("t-rate").textContent = sgn(s.servo.rate_ppb, a => a.toFixed(1) + " ppb");
+  $("t-rate-d").textContent = "crystal " + sgn(s.servo.xtal_ppm, a => a.toFixed(3)) + " ppm";
+  $("t-gnss").textContent = s.gnss.fix > 0 ? s.gnss.sats + " satellites" : "no fix";
+  $("t-gnss-d").textContent = "GGA fix " + s.gnss.fix + " · locked " + fmtDur(s.servo.locked_s);
+  if (prevRx && s.now > prevRx.now) $("t-load").textContent = ((s.ntp.rx - prevRx.rx) / (s.now - prevRx.now)).toFixed(1) + " req/s";
+  prevRx = {rx: s.ntp.rx, now: s.now};
+  $("t-load-d").textContent = s.ntp.tx + " responses · " + s.ntp.xleave + " interleaved";
+  const act = s.clients.filter(c => c.age_s < 900);
+  $("t-cl").textContent = act.length;
+  $("t-cl-d").textContent = s.clients.length + " seen since boot (max 32 tracked)";
+  $("t-up").textContent = s.fallback.nservers ? sgn(s.fallback.offset_ns, a => fmtNs(a)) : "–";
+  $("t-up-d").textContent = (fbOn ? "steering clock · " : "") + s.fallback.nservers + " servers combined";
+  $("t-upt").textContent = fmtDur(s.uptime_s);
+  $("t-upt-d").textContent = "reset cause 0x" + s.reset_cause.toString(16);
+
+  $("up").innerHTML = s.upstream.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.addr || "–")}</td>
+    <td class="n">${u.n ? u.stratum : "–"}</td><td class="n">${u.n ? sgn(u.offset_ns, a => fmtNs(a)) : "–"}</td>
+    <td class="n">${u.n ? fmtNs(u.delay_ns) : "–"}</td><td class="n">${fmtDur(u.age_s)}</td></tr>`).join("") ||
+    '<tr><td colspan="6">none resolved yet</td></tr>';
+  $("cl").innerHTML = s.clients.slice().sort((a, b) => a.age_s - b.age_s).map(c => `<tr><td>${esc(c.addr)}</td>
+    <td class="n">${c.req}</td><td class="n">${c.xl}</td><td class="n">${fmtDur(c.age_s)}</td></tr>`).join("") ||
+    '<tr><td colspan="4">no clients yet</td></tr>';
+  const rows = [
+    ["Network", `${s.net.link ? "link up" : "link down"} · ${esc(s.net.ipv4 || "no IPv4")}`],
+    ["IPv6", s.net.ipv6.map(esc).join("<br>") || "–"],
+    ["Receive timestamps", `${s.ntp.rx_hw} hardware, ${s.ntp.rx_sw} software`],
+    ["Transmit timestamps", `${s.ntp.tx_hw} hardware; correction ${s.ntp.tx_corr_ns} ns, residual RMS ${s.ntp.tx_res_rms_ns} ns (max ${s.ntp.tx_res_max_ns} ns)`],
+    ["Interleaved", `${s.ntp.xleave} responses, ${s.ntp.xleave_nots} answered basic (no TX timestamp)`],
+    ["Ignored / unsync", `${s.ntp.bad} ignored, ${s.ntp.unsync} answered unsynchronised`],
+    ["Clock", `${s.servo.steps} steps, ${s.servo.jumps} phase jumps since boot`],
+    ["NMEA", `${s.gnss.nmea_lines} sentences, ${s.gnss.nmea_bad} bad`],
+    ["Upstream estimate", s.fallback.age_s >= 0 ? `updated ${fmtDur(s.fallback.age_s)} ago, fallback stratum ${s.fallback.stratum}` : "none yet"],
+    ["Firmware", "Zephyr " + esc(s.zephyr)],
+  ];
+  $("det").innerHTML = rows.map(r => `<tr><td style="width:180px;color:var(--text2)">${r[0]}</td><td>${r[1]}</td></tr>`).join("");
+}
+async function tick() {
+  try {
+    const s = await (await fetch("/status.json", {cache: "no-store"})).json();
+    last = s; render(s); $("conn").textContent = ""; $("conn").className = "sub";
+    if (Date.now() - histAt > 30000) {
+      histAt = Date.now();
+      hist = await (await fetch("/history.json", {cache: "no-store"})).json();
+      drawHist();
+    } else if (hist && s.servo.pps_age_ms >= 0 && s.servo.pps_age_ms < 2000) {
+      /* append live points to the hour chart between history fetches */
+      const t = s.now - Math.round(s.servo.pps_age_ms / 1000), idx = t - hist.t0;
+      if (idx >= hist.err.length) { const sh = idx - hist.err.length + 1; hist.err.splice(0, sh); hist.t0 += sh; for (let k = 0; k < sh; k++) hist.err.push(null); }
+      if (t - hist.t0 >= 0) hist.err[t - hist.t0] = s.servo.err_ns;
+      drawHist();
+    }
+  } catch (e) {
+    $("conn").textContent = "connection lost, retrying…"; $("conn").className = "sub err";
+  }
+}
+window.addEventListener("resize", drawHist);
+tick(); setInterval(tick, 2000);
+</script>
+</body>
+</html>

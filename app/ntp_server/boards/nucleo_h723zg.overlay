@@ -1,0 +1,50 @@
+/* HSE = ST-LINK MCO set to HSE/3 = 25 MHz / 3 (crystal-derived) */
+&clk_hse {
+	clock-frequency = <8333333>;
+};
+
+/* 8.333 MHz / 4 = 2.083 MHz ref (VCOH), x264 = 550 MHz VCO */
+&pll {
+	div-m = <4>;
+	mul-n = <264>;
+	div-p = <1>;	/* 550 MHz SYSCLK */
+	div-q = <4>;	/* 137.5 MHz */
+	div-r = <2>;	/* 275 MHz */
+};
+
+/* 2.083 MHz ref, x96 = 200 MHz VCO */
+&pll2 {
+	div-m = <4>;
+	mul-n = <96>;
+	div-p = <2>;
+	div-q = <2>;
+	div-r = <2>;
+};
+
+/* NEO-6M: TX -> D0 (PB7), RX <- D1 (PB6), 9600 baud NMEA */
+&lpuart1 {
+	current-speed = <9600>;
+	status = "okay";
+};
+/* NEO-F10T (ELT0183): UART1 at 115200 baud (as found 2026-12-18) */
+&lpuart1 {
+	current-speed = <115200>;
+};
+
+&iwdg {
+	status = "okay";
+};
+
+/* last 128 KiB sector: persistent RFC 7217 IID secret */
+&flash0 {
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		iid_partition: partition@e0000 {
+			label = "iid-secret";
+			reg = <0x000e0000 DT_SIZE_K(128)>;
+		};
+	};
+};
