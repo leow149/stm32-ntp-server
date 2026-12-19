@@ -1,0 +1,51 @@
+/* u-blox NEO-F10T receiver: UBX decoding, sky view, qErr, survey-in/fixed position. */
+#ifndef GNSS_H_
+#define GNSS_H_
+
+#include <stdint.h>
+#include <stdbool.h>
+
+#define GNSS_MAXSV 48
+/* Survey-in before fixed-position mode. The F10T's survey accuracy is the spread of the
+ * single fixes (tens of metres at a window), not the accuracy of the mean, so the duration
+ * is the real criterion; 24 h of fixes average to a few metres (~10 ns of constant offset).
+ */
+#define SVIN_MIN_DUR_S 86400U
+#define SVIN_ACC_01MM  500000U  /* 50 m */
+#define SKY_AZ 36   /* 10 degree azimuth cells */
+#define SKY_EL 9    /* 10 degree elevation cells */
+struct gnss_sv {
+	uint8_t gnss, sv, cno, used;
+	int8_t elev;
+	int16_t azim;
+};
+struct gnss_info {
+	char ver[32], fwver[32];
+	bool tx_ok;
+	uint32_t ubx_frames, ubx_bad, ubx_other, rx_overrun, acks, naks;
+	uint16_t last_other;
+	uint32_t tim_tp, nav_sat, mon_rf, sec_sig, tim_svin;
+	uint8_t tp_flags;
+	int nsv, used, cno_max;
+	float cno_mean_used;
+	int64_t sat_ms;
+	struct gnss_sv sv[GNSS_MAXSV];
+	bool have_rf, have_sec;
+	int rf_jam, rf_ant, rf_antpwr, rf_noise, rf_agc, rf_cw;
+	int sec_ver, sec_jam, sec_spf;
+	int tmode;                 /* 0 off, 1 survey-in, 2 fixed position */
+	uint32_t svin_dur, svin_obs;
+	int32_t svin_x, svin_y, svin_z; /* ECEF cm, internal only (never published) */
+	float svin_acc_m;
+	bool svin_valid, svin_active;
+	float fixed_acc_m;
+	uint32_t fixed_dur_s;
+};
+void gnss_get(struct gnss_info *out);
+void gnss_sky_get(uint8_t *cno, uint32_t *n);
+int gnss_qerr_for(uint32_t edge_ms, int32_t *qerr_ps, uint32_t *tow_ms);
+void gnss_survey_restart(void);
+uint32_t tp_tow_offset_s(void);
+void gnss_start(void);
+
+#endif /* GNSS_H_ */

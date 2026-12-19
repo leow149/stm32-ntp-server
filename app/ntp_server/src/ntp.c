@@ -13,20 +13,19 @@
 #include <zephyr/net/socket.h>
 #include <zephyr/net/net_if.h>
 #include <zephyr/net/net_pkt.h>
-#include <zephyr/drivers/ptp_clock.h>
 #include <zephyr/sys/byteorder.h>
 #include <string.h>
 #include <math.h>
 
-#include "timing.h"
+#include "ntp.h"
+#include "reference.h"
+#include "servo.h"
+#include "timebase.h"
+#include "health.h"
 
 #define NTP_PORT          123
 #define NTP_LEN           48
-#define NTP_UNIX_OFFSET   2208988800ULL
-#define SYNC_ERR_MAX_NS   1000   /* phase error limit for "synchronised" */
 #define PRECISION_LOG2    (-25)  /* ~30 ns */
-
-static const struct device *const ptp = DEVICE_DT_GET(DT_NODELABEL(ptp_clock));
 
 static int32_t tx_corr_ns = 150000; /* measured ~150-200 us; converges from HW TX timestamps */
 
@@ -155,33 +154,6 @@ void ntp_get_counters(struct ntp_counters *c)
 	c->tx_res_rms_ns = st.last_rms;
 	c->tx_res_max_ns = st.last_max;
 }
-volatile uint32_t hb_ntp;
-
-static uint64_t ns_to_ntp(uint64_t sec, uint32_t ns)
-{
-	uint64_t frac = ((uint64_t)ns << 32) / NSEC_PER_SEC;
-
-	return ((sec + NTP_UNIX_OFFSET) << 32) | (frac & 0xFFFFFFFFULL);
-}
-
-static int64_t ntp_to_ns(uint64_t ntp)
-{
-	int64_t sec = (int64_t)(ntp >> 32) - (int64_t)NTP_UNIX_OFFSET;
-	uint64_t ns = ((ntp & 0xFFFFFFFFULL) * NSEC_PER_SEC + (1ULL << 31)) >> 32;
-
-	return sec * NSEC_PER_SEC + (int64_t)ns;
-}
-
-static uint64_t ptp_now_ntp(int32_t add_ns)
-{
-	struct net_ptp_time t;
-	int64_t ns;
-
-	ptp_clock_get(ptp, &t);
-	ns = (int64_t)t.second * NSEC_PER_SEC + t.nanosecond + add_ns;
-	return ns_to_ntp((uint64_t)(ns / NSEC_PER_SEC), (uint32_t)(ns % NSEC_PER_SEC));
-}
-
 /* MAC TX timestamp of a sent reply: compare with the transmit field we wrote. */
 static void tx_timestamp_cb(struct net_pkt *pkt)
 {
@@ -206,7 +178,7 @@ static void tx_timestamp_cb(struct net_pkt *pkt)
 	hw = (int64_t)pkt->timestamp.second * NSEC_PER_SEC + pkt->timestamp.nanosecond;
 	{
 		uint64_t key = sys_get_be64(&ntp[32]);
-		uint64_t hw_ntp = ns_to_ntp((uint64_t)(hw / NSEC_PER_SEC),
+		uint64_t hw_ntp = timebase_ntp_from_sec_ns((uint64_t)(hw / NSEC_PER_SEC),
 					    (uint32_t)(hw % NSEC_PER_SEC));
 		k_spinlock_key_t k = k_spin_lock(&lock);
 
@@ -222,7 +194,7 @@ static void tx_timestamp_cb(struct net_pkt *pkt)
 	}
 	st.tx_hw++;
 	/* interleaved replies carry an older transmit timestamp: no residual */
-	written = ntp_to_ns(sys_get_be64(&ntp[40]));
+	written = timebase_ntp_to_ns(sys_get_be64(&ntp[40]));
 	res = hw - written;
 	if (llabs(res) > 1000000) {
 		return; /* interleaved, not ours or clock stepped */
@@ -234,39 +206,6 @@ static void tx_timestamp_cb(struct net_pkt *pkt)
 	}
 	/* converge fast on the first replies, then track the systematic part slowly */
 	tx_corr_ns += (int32_t)(st.tx_hw <= 16U ? res / 2 : res / 8);
-}
-
-/* Reference selection: GPS/PPS, else GPS holdover on the temperature model while the
- * estimated error is below HOLDOVER_ERR_MAX_NS, else NTP fallback, else unsynchronised.
- */
-void ntp_select_ref(struct ref_info *r)
-{
-	int64_t age_ms = k_uptime_get() - servo.last_pps_ms;
-	bool gps_ok = servo.stepped && servo.locked_n >= 10U && servo.last_pps_ms != 0 &&
-		      !(age_ms < 3000 && llabs(servo.last_err_ns) > SYNC_ERR_MAX_NS);
-
-	memset(r, 0, sizeof(*r));
-	r->li = fb.leap;
-	if (gps_ok && age_ms < PPS_LOST_MS) {
-		r->sync = true;
-		r->stratum = 1U;
-		memcpy(&r->refid, "GPS", 4);
-		r->disp_us = 1U + (uint32_t)(age_ms / 1000);
-	} else if (gps_ok && !fb.active && holdover_ok()) {
-		r->sync = true;
-		r->stratum = 1U;
-		memcpy(&r->refid, "GPS", 4);
-		r->disp_us = 1U + (uint32_t)(holdover_err_ns(age_ms) / 1000);
-	} else if (fb.active && fb.nservers >= 2U && k_uptime_get() - fb.updated_ms < 300000) {
-		r->sync = true;
-		r->stratum = fb.stratum;
-		r->refid = fb.refid;
-		r->disp_us = fb.disp_us;
-	} else {
-		r->li = 3U;
-		r->stratum = 16U;
-		memcpy(&r->refid, "INIT", 4);
-	}
 }
 
 static void handle(int sock)
@@ -300,13 +239,13 @@ static void handle(int sock)
 
 			memcpy(&ts, NET_CMSG_DATA(cm), sizeof(ts));
 			if (ts.second != UINT64_MAX && ts.second != 0U) {
-				rx_ntp = ns_to_ntp(ts.second, ts.nanosecond);
+				rx_ntp = timebase_ntp_from_sec_ns(ts.second, ts.nanosecond);
 				st.rx_hw++;
 			}
 		}
 	}
 	if (rx_ntp == 0U) {
-		rx_ntp = ptp_now_ntp(0);
+		rx_ntp = timebase_now_ntp(0);
 		st.rx_sw++;
 	}
 	if (n < NTP_LEN || (req[0] & 0x7) != 3) { /* clients only */
@@ -356,14 +295,14 @@ static void handle(int sock)
 	/* root delay 0; root dispersion in 16.16 seconds */
 	sys_put_be32((uint32_t)(((uint64_t)ref.disp_us << 16) / 1000000U + 1U), &rsp[8]);
 	memcpy(&rsp[12], &ref.refid, 4);
-	sys_put_be64(ns_to_ntp(servo.ref_sec, 0U), &rsp[16]);
+	sys_put_be64(timebase_ntp_from_sec_ns(servo.ref_sec, 0U), &rsp[16]);
 	sys_put_be64(rx_ntp, &rsp[32]);
 	if (il) {
 		sys_put_be64(req_rx, &rsp[24]);
 		sys_put_be64(prev_tx, &rsp[40]);
 		st.xleave++;
 	} else {
-		uint64_t tx = ptp_now_ntp(tx_corr_ns);
+		uint64_t tx = timebase_now_ntp(tx_corr_ns);
 
 		sys_put_be64(req_tx, &rsp[24]);
 		sys_put_be64(tx == rx_ntp ? tx + 1U : tx, &rsp[40]);
@@ -413,8 +352,10 @@ static void ntp_main(void)
 {
 	struct zsock_pollfd fds[2];
 	int nfds = 0;
-	int64_t next_stats = k_uptime_get() + 60000;
+	int64_t next_stats;
 
+	k_sleep(K_MSEC(1000)); /* let the network come up first */
+	next_stats = k_uptime_get() + 60000;
 	net_if_register_timestamp_cb(&tx_ts_cb, NULL, NULL, tx_timestamp_cb);
 	fds[nfds].fd = open_sock(NET_AF_INET);
 	if (fds[nfds].fd >= 0) {
@@ -427,7 +368,7 @@ static void ntp_main(void)
 	printk("ntp: listening on UDP %d (%d sockets)\n", NTP_PORT, nfds);
 
 	while (true) {
-		hb_ntp++;
+		health_beat(HB_NTP);
 		if (zsock_poll(fds, nfds, 1000) > 0) {
 			for (int i = 0; i < nfds; i++) {
 				if ((fds[i].revents & ZSOCK_POLLIN) != 0) {
@@ -452,4 +393,9 @@ static void ntp_main(void)
 	}
 }
 
-K_THREAD_DEFINE(ntp_tid, 4096, ntp_main, NULL, NULL, NULL, 4, 0, 1000);
+K_THREAD_DEFINE(ntp_tid, 4096, ntp_main, NULL, NULL, NULL, 4, 0, K_TICKS_FOREVER);
+
+void ntp_start(void)
+{
+	k_thread_start(ntp_tid);
+}

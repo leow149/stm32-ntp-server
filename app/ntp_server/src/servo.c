@@ -5,22 +5,22 @@
  * PPS edge by a PI loop on its addend (rate) register.
  */
 #include <zephyr/kernel.h>
-#include <zephyr/device.h>
-#include <zephyr/drivers/uart.h>
 #include <zephyr/drivers/gpio.h>
-#include <zephyr/drivers/ptp_clock.h>
 #include <zephyr/sys/timeutil.h>
-#include <zephyr/irq.h>
-#include <string.h>
-#include <stdlib.h>
 #include <math.h>
-#include <stm32_ll_bus.h>
-#include <stm32_ll_gpio.h>
+#include <stdlib.h>
 
-#include "timing.h"
+#include "servo.h"
+#include "health.h"
+#include "timebase.h"
+#include "pps.h"
+#include "nmea.h"
+#include "gnss.h"
+#include "tempco.h"
+#include "upstream.h"
+#include "history.h"
 
 volatile struct servo_state servo;
-volatile uint32_t hb_servo;
 
 #define TIM_HZ      275000000U
 #define NS_PER_TICK (1e9 / TIM_HZ)
@@ -35,141 +35,15 @@ volatile uint32_t hb_servo;
 #define QERR_SIGN   (+1)
 #define QERR_MAX_PS 50000
 
-static const struct device *const ptp = DEVICE_DT_GET(DT_NODELABEL(ptp_clock));
+
 static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
-
-/* ---- PPS capture ---- */
-struct pps_evt {
-	uint32_t cap;
-	uint32_t c1, c2;
-	uint32_t s, ns;
-	uint32_t ms;
-};
-K_MSGQ_DEFINE(pps_q, sizeof(struct pps_evt), 4, 4);
-
-static void tim2_isr(const void *arg)
-{
-	struct pps_evt e;
-	uint32_t s2;
-
-	ARG_UNUSED(arg);
-	if ((TIM2->SR & TIM_SR_CC4IF) == 0U) {
-		TIM2->SR = 0U;
-		return;
-	}
-	e.cap = TIM2->CCR4;
-	e.ms = k_uptime_get_32();
-	e.c1 = TIM2->CNT;
-	e.s = ETH->MACSTSR;
-	e.ns = ETH->MACSTNR;
-	s2 = ETH->MACSTSR;
-	e.c2 = TIM2->CNT;
-	if (s2 != e.s) { /* second rolled over between reads */
-		e.s = s2;
-		e.ns = ETH->MACSTNR;
-		e.c2 = TIM2->CNT;
-	}
-	(void)k_msgq_put(&pps_q, &e, K_NO_WAIT);
-}
-
-static void pps_capture_init(void)
-{
-	LL_AHB4_GRP1_EnableClock(LL_AHB4_GRP1_PERIPH_GPIOA);
-	LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_3, LL_GPIO_MODE_ALTERNATE);
-	LL_GPIO_SetAFPin_0_7(GPIOA, LL_GPIO_PIN_3, LL_GPIO_AF_1);
-	/* no pull: on the F10T board TIMEPULSE doubles as SAFEBOOT_N */
-	LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_3, LL_GPIO_PULL_NO);
-
-	LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_TIM2);
-	TIM2->CR1 = 0U;
-	TIM2->PSC = 0U;
-	TIM2->ARR = 0xFFFFFFFFU;
-	TIM2->CCMR2 = (1U << TIM_CCMR2_CC4S_Pos) | (2U << TIM_CCMR2_IC4F_Pos);
-	TIM2->CCER = TIM_CCER_CC4E;
-	TIM2->EGR = TIM_EGR_UG;
-	TIM2->SR = 0U;
-	TIM2->DIER = TIM_DIER_CC4IE;
-	IRQ_CONNECT(TIM2_IRQn, 0, tim2_isr, NULL, 0);
-	irq_enable(TIM2_IRQn);
-	TIM2->CR1 = TIM_CR1_CEN;
-}
-
-/* ---- NMEA ---- */
-K_SEM_DEFINE(rmc_sem, 0, 1);
-static volatile int64_t rmc_epoch; /* UTC seconds of the latest valid RMC */
-static volatile int gps_fix, gps_sats;
-static uint32_t nmea_lines, nmea_bad;
-
-void gps_get(int *fix, int *sats, uint32_t *lines, uint32_t *bad)
-{
-	*fix = gps_fix;
-	*sats = gps_sats;
-	*lines = nmea_lines;
-	*bad = nmea_bad;
-}
-
-static bool nmea_ok(const char *s)
-{
-	uint8_t x = 0U;
-	const char *p = s + 1;
-
-	while (*p != '\0' && *p != '*') {
-		x ^= (uint8_t)*p++;
-	}
-	return (*p == '*') && (strtoul(p + 1, NULL, 16) == x);
-}
-
-static const char *field(const char *s, int idx)
-{
-	while (idx-- > 0) {
-		s = strchr(s, ',');
-		if (s == NULL) {
-			return "";
-		}
-		s++;
-	}
-	return s;
-}
-
-static int dd(const char *p)
-{
-	return (p[0] - '0') * 10 + (p[1] - '0');
-}
-
-void nmea_parse(const char *s)
-{
-	nmea_lines++;
-	if (!nmea_ok(s)) {
-		nmea_bad++;
-		return;
-	}
-	if (strncmp(s + 3, "RMC", 3) == 0) {
-		const char *t = field(s, 1), *v = field(s, 2), *d = field(s, 9);
-		struct tm tm = {0};
-
-		if (*v != 'A' || strlen(t) < 6 || strlen(d) < 6) {
-			return;
-		}
-		tm.tm_hour = dd(t);
-		tm.tm_min = dd(t + 2);
-		tm.tm_sec = dd(t + 4);
-		tm.tm_mday = dd(d);
-		tm.tm_mon = dd(d + 2) - 1;
-		tm.tm_year = dd(d + 4) + 100;
-		rmc_epoch = timeutil_timegm64(&tm);
-		k_sem_give(&rmc_sem);
-	} else if (strncmp(s + 3, "GGA", 3) == 0) {
-		gps_fix = atoi(field(s, 6));
-		gps_sats = atoi(field(s, 7));
-	}
-}
 
 /* ---- servo ---- */
 static double integ_ppb; /* integral term, starts at the measured crystal offset */
 
 static int set_rate(double ppb)
 {
-	return ptp_clock_rate_adjust(ptp, 1.0 + ppb * 1e-9);
+	return timebase_set_rate(ppb);
 }
 
 static void servo_main(void)
@@ -186,18 +60,18 @@ static void servo_main(void)
 
 	printk("\n=== servo: PTP clock disciplined to GPS PPS (KP %.3f, KI %.4f) ===\n", KP, KI);
 	gpio_pin_configure_dt(&led, GPIO_OUTPUT_INACTIVE);
-	if (!device_is_ready(ptp)) {
+	if (!timebase_ready()) {
 		printk("GPS UART or PTP clock not ready\n");
 		return;
 	}
-	pps_capture_init();
+	pps_init();
 
 	while (true) {
 		int64_t edge_ns, err;
 		double ppm = 0.0, rate;
 
-		hb_servo++;
-		if (k_msgq_get(&pps_q, &e, K_SECONDS(3)) != 0) {
+		health_beat(HB_SERVO);
+		if (pps_get(&e, K_SECONDS(3)) != 0) {
 			double f;
 
 			have_prev = false;
@@ -210,7 +84,7 @@ static void servo_main(void)
 				servo.rate_ppb = f;
 			}
 			printk("no PPS | fix=%d sats=%d | holdover %s, est. error %lld us\n",
-			       gps_fix, gps_sats, holdover_ok() ? "ok" : "expired",
+			       nmea_fix(), nmea_sats(), holdover_ok() ? "ok" : "expired",
 			       (long long)(servo.last_pps_ms ?
 				holdover_err_ns(k_uptime_get() - servo.last_pps_ms) / 1000 : -1));
 			continue;
@@ -238,19 +112,19 @@ static void servo_main(void)
 		 * Needed for the initial step; afterwards only the fractional second
 		 * matters, so the loop keeps running through short fix losses.
 		 */
-		k_sem_reset(&rmc_sem);
-		bool have_rmc = (k_sem_take(&rmc_sem, K_MSEC(900)) == 0);
+		nmea_rmc_flush();
+		bool have_rmc = (nmea_rmc_wait(K_MSEC(900)) == 0);
 
 		if (have_rmc) {
-			err = edge_ns - rmc_epoch * NSEC_PER_SEC;
+			err = edge_ns - nmea_rmc_epoch() * NSEC_PER_SEC;
 		} else if (stepped) {
 			err = edge_ns % NSEC_PER_SEC;
 			if (err > NSEC_PER_SEC / 2) {
 				err -= NSEC_PER_SEC;
 			}
 		} else {
-			printk("PPS %u: waiting for valid RMC (fix=%d sats=%d)\n", cnt, gps_fix,
-			       gps_sats);
+			printk("PPS %u: waiting for valid RMC (fix=%d sats=%d)\n", cnt, nmea_fix(),
+			       nmea_sats());
 			continue;
 		}
 		if (have_q) {
@@ -301,11 +175,11 @@ static void servo_main(void)
 			struct net_ptp_time now;
 			int64_t now_ns;
 
-			ptp_clock_get(ptp, &now);
+			timebase_get(&now);
 			now_ns = (int64_t)now.second * NSEC_PER_SEC + now.nanosecond - err;
 			now.second = (uint64_t)(now_ns / NSEC_PER_SEC);
 			now.nanosecond = (uint32_t)(now_ns % NSEC_PER_SEC);
-			ptp_clock_set(ptp, &now);
+			timebase_set(&now);
 			set_rate(integ_ppb);
 			stepped = true;
 			locked_n = 0U;
@@ -313,11 +187,11 @@ static void servo_main(void)
 			servo.locked_n = 0U;
 			servo.steps++;
 			printk("PPS %u: STEP by %lld ns to %lld (UTC), rate %+.1f ppb\n", cnt,
-			       (long long)-err, (long long)rmc_epoch, integ_ppb);
+			       (long long)-err, (long long)nmea_rmc_epoch(), integ_ppb);
 			continue;
 		}
 		if (llabs(err) > SLEW_NS) {
-			ptp_clock_adjust(ptp, (int)-err);
+			timebase_adjust((int)-err);
 			servo.jumps++;
 			printk("PPS %u: phase jump %lld ns\n", cnt, (long long)-err);
 			continue;
@@ -355,7 +229,7 @@ static void servo_main(void)
 		}
 		if (locked_n <= 10U || locked_n % 10U == 0U || llabs(err) > 200)
 		printk("PPS %u: err %+6lld ns  rate %+9.1f ppb  xtal %+.3f ppm  fix=%d sats=%d%s\n",
-		       cnt, (long long)err, rate, ppm, gps_fix, gps_sats, have_rmc ? "" : " (no RMC)");
+		       cnt, (long long)err, rate, ppm, nmea_fix(), nmea_sats(), have_rmc ? "" : " (no RMC)");
 		if (locked_n > 60U && (locked_n - 60U) % 60U == 0U) {
 			printk("--- last %u s locked: rms err %.1f ns, max |err| %.0f ns\n",
 			       locked_n - 60U, sqrt(sum2 / (locked_n - 60U)), maxabs);
@@ -374,4 +248,9 @@ static void servo_main(void)
 	}
 }
 
-K_THREAD_DEFINE(servo_tid, 4096, servo_main, NULL, NULL, NULL, 2, 0, 0);
+K_THREAD_DEFINE(servo_tid, 4096, servo_main, NULL, NULL, NULL, 2, 0, K_TICKS_FOREVER);
+
+void servo_start(void)
+{
+	k_thread_start(servo_tid);
+}

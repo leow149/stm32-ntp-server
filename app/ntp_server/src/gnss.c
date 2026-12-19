@@ -1,5 +1,5 @@
 /*
- * u-blox NEO-F10T on LPUART1: receive path (NMEA lines to servo.c, UBX frames decoded here)
+ * u-blox NEO-F10T on LPUART1: receive path (NMEA lines to nmea.c, UBX frames decoded here)
  * and configuration over the Nucleo TX line (D1/PB6 -> F10T RX).
  *
  * Configuration is written to the module's RAM layer only (CFG-VALSET layer 1): nothing is
@@ -19,35 +19,18 @@
 #include <string.h>
 #include <math.h>
 
-#include "timing.h"
+#include "gnss.h"
+#include "gnss_priv.h"
+#include "nmea.h"
+#include "history.h"
 
 static const struct device *const gps = DEVICE_DT_GET(DT_NODELABEL(lpuart1));
 
-
-/* ---- CFG keys (u-blox M10/F10 interface description) ---- */
-#define K_MSGOUT_TIM_TP   0x2091017eU
-#define K_MSGOUT_NAV_SAT  0x20910016U
-#define K_MSGOUT_MON_RF   0x2091035aU
-#define K_MSGOUT_SEC_SIG  0x20910635U
-#define K_MSGOUT_TIM_SVIN 0x20910098U
-#define K_TMODE_MODE      0x20030001U
-#define K_TMODE_POS_TYPE  0x20030002U
-#define K_TMODE_ECEF_X    0x40030003U
-#define K_TMODE_ECEF_Y    0x40030004U
-#define K_TMODE_ECEF_Z    0x40030005U
-#define K_TMODE_ECEF_X_HP 0x20030006U
-#define K_TMODE_ECEF_Y_HP 0x20030007U
-#define K_TMODE_ECEF_Z_HP 0x20030008U
-#define K_TMODE_FIXED_ACC 0x4003000fU
-#define K_TMODE_SVIN_DUR  0x40030010U
-#define K_TMODE_SVIN_ACC  0x40030011U
-
 /* ---- shared state ---- */
-static struct k_spinlock lock;
-static struct gnss_info gi;       /* guarded by lock */
-static uint32_t sky_sum[SKY_AZ * SKY_EL];
-static uint32_t sky_n[SKY_AZ * SKY_EL];
-static volatile bool restart_req;
+struct k_spinlock gnss_lock;
+struct gnss_info gnss_gi;       /* guarded by gnss_lock */
+uint32_t gnss_sky_sum[SKY_AZ * SKY_EL];
+uint32_t gnss_sky_n[SKY_AZ * SKY_EL];
 
 /* TIM-TP of the next pulse */
 static struct {
@@ -88,9 +71,9 @@ static volatile int ack_res; /* 1 ACK, 0 NAK */
 static K_SEM_DEFINE(valget_sem, 0, 1);
 static volatile uint32_t valget_key;
 static volatile uint64_t valget_val;
-static K_SEM_DEFINE(ver_sem, 0, 1);
+K_SEM_DEFINE(gnss_ver_sem, 0, 1);
 
-static void send_ubx(uint8_t cls, uint8_t id, const uint8_t *pl, uint16_t len)
+void gnss_send_ubx(uint8_t cls, uint8_t id, const uint8_t *pl, uint16_t len)
 {
 	uint8_t h[6] = {0xB5, 0x62, cls, id, (uint8_t)len, (uint8_t)(len >> 8)};
 	uint8_t a = 0, b = 0;
@@ -124,13 +107,8 @@ static int key_size(uint32_t key)
 	}
 }
 
-struct kv {
-	uint32_t key;
-	int64_t val;
-};
-
 /* CFG-VALSET to RAM; all pairs in one message are applied atomically. 1 ACK, 0 NAK, -1 timeout */
-static int valset(const struct kv *kv, int n)
+int gnss_valset(const struct kv *kv, int n)
 {
 	uint8_t pl[4 + 8 * 12];
 	size_t len = 4;
@@ -150,21 +128,21 @@ static int valset(const struct kv *kv, int n)
 	k_sem_reset(&ack_sem);
 	ack_cls = 0x06;
 	ack_id = 0x8A;
-	send_ubx(0x06, 0x8A, pl, (uint16_t)len);
+	gnss_send_ubx(0x06, 0x8A, pl, (uint16_t)len);
 	if (k_sem_take(&ack_sem, K_MSEC(1500)) != 0) {
 		return -1;
 	}
 	return ack_res;
 }
 
-static int valget(uint32_t key, uint64_t *val)
+int gnss_valget(uint32_t key, uint64_t *val)
 {
 	uint8_t pl[8] = {0, 0, 0, 0};
 
 	sys_put_le32(key, &pl[4]);
 	k_sem_reset(&valget_sem);
 	valget_key = key;
-	send_ubx(0x06, 0x8B, pl, sizeof(pl));
+	gnss_send_ubx(0x06, 0x8B, pl, sizeof(pl));
 	if (k_sem_take(&valget_sem, K_MSEC(1500)) != 0) {
 		return -1;
 	}
@@ -178,7 +156,7 @@ static void on_tim_tp(const uint8_t *p, uint16_t len)
 	if (len < 16) {
 		return;
 	}
-	k_spinlock_key_t k = k_spin_lock(&lock);
+	k_spinlock_key_t k = k_spin_lock(&gnss_lock);
 
 	tp.rx_ms = k_uptime_get_32();
 	tp.tow_ms = sys_get_le32(p);
@@ -186,9 +164,9 @@ static void on_tim_tp(const uint8_t *p, uint16_t len)
 	tp.flags = p[14];
 	tp.ref = p[15];
 	tp.fresh = true;
-	gi.tim_tp++;
-	gi.tp_flags = tp.flags;
-	k_spin_unlock(&lock, k);
+	gnss_gi.tim_tp++;
+	gnss_gi.tp_flags = tp.flags;
+	k_spin_unlock(&gnss_lock, k);
 }
 
 static void on_nav_sat(const uint8_t *p, uint16_t len)
@@ -199,9 +177,9 @@ static void on_nav_sat(const uint8_t *p, uint16_t len)
 	if (len < 8 || len < 8 + 12 * n) {
 		return;
 	}
-	k_spinlock_key_t k = k_spin_lock(&lock);
+	k_spinlock_key_t k = k_spin_lock(&gnss_lock);
 
-	gi.nsv = 0;
+	gnss_gi.nsv = 0;
 	for (int i = 0; i < n; i++) {
 		const uint8_t *s = p + 8 + 12 * i;
 		uint32_t fl = sys_get_le32(s + 8);
@@ -212,8 +190,8 @@ static void on_nav_sat(const uint8_t *p, uint16_t len)
 		if (s[2] == 0) {
 			continue; /* not tracked */
 		}
-		if (gi.nsv < GNSS_MAXSV) {
-			v = &gi.sv[gi.nsv++];
+		if (gnss_gi.nsv < GNSS_MAXSV) {
+			v = &gnss_gi.sv[gnss_gi.nsv++];
 			v->gnss = s[0];
 			v->sv = s[1];
 			v->cno = s[2];
@@ -229,16 +207,16 @@ static void on_nav_sat(const uint8_t *p, uint16_t len)
 		if (el >= 0 && el <= 90 && az >= 0 && az < 360) {
 			int c = (az / (360 / SKY_AZ)) * SKY_EL + MIN(el / (90 / SKY_EL), SKY_EL - 1);
 
-			sky_sum[c] += s[2];
-			sky_n[c]++;
+			gnss_sky_sum[c] += s[2];
+			gnss_sky_n[c]++;
 		}
 	}
-	gi.nav_sat++;
-	gi.sat_ms = k_uptime_get();
-	gi.used = used;
-	gi.cno_mean_used = used ? (float)cnosum / used : 0.0f;
-	gi.cno_max = cnomax;
-	k_spin_unlock(&lock, k);
+	gnss_gi.nav_sat++;
+	gnss_gi.sat_ms = k_uptime_get();
+	gnss_gi.used = used;
+	gnss_gi.cno_mean_used = used ? (float)cnosum / used : 0.0f;
+	gnss_gi.cno_max = cnomax;
+	k_spin_unlock(&gnss_lock, k);
 	hist_gnss(used, used ? (float)cnosum / used : 0.0f);
 }
 
@@ -248,84 +226,84 @@ static void on_mon_rf(const uint8_t *p, uint16_t len)
 		return;
 	}
 	const uint8_t *b = p + 4; /* first RF block (L1) */
-	k_spinlock_key_t k = k_spin_lock(&lock);
+	k_spinlock_key_t k = k_spin_lock(&gnss_lock);
 
-	gi.rf_jam = b[1] & 3U;
-	gi.rf_ant = b[2];
-	gi.rf_antpwr = b[3];
-	gi.rf_noise = sys_get_le16(b + 12);
-	gi.rf_agc = sys_get_le16(b + 14);
-	gi.rf_cw = b[16];
-	gi.have_rf = true;
-	gi.mon_rf++;
-	k_spin_unlock(&lock, k);
+	gnss_gi.rf_jam = b[1] & 3U;
+	gnss_gi.rf_ant = b[2];
+	gnss_gi.rf_antpwr = b[3];
+	gnss_gi.rf_noise = sys_get_le16(b + 12);
+	gnss_gi.rf_agc = sys_get_le16(b + 14);
+	gnss_gi.rf_cw = b[16];
+	gnss_gi.have_rf = true;
+	gnss_gi.mon_rf++;
+	k_spin_unlock(&gnss_lock, k);
 }
 
 static void on_sec_sig(const uint8_t *p, uint16_t len)
 {
-	k_spinlock_key_t k = k_spin_lock(&lock);
+	k_spinlock_key_t k = k_spin_lock(&gnss_lock);
 
 	if (len >= 12 && p[0] == 1) {
-		gi.sec_jam = (p[4] >> 1) & 3U;
-		gi.sec_spf = (p[8] >> 1) & 7U;
-		gi.have_sec = true;
+		gnss_gi.sec_jam = (p[4] >> 1) & 3U;
+		gnss_gi.sec_spf = (p[8] >> 1) & 7U;
+		gnss_gi.have_sec = true;
 	} else if (len >= 4 && p[0] == 2) {
-		gi.sec_jam = (p[1] >> 1) & 3U;
-		gi.sec_spf = (p[1] >> 4) & 7U;
-		gi.have_sec = true;
+		gnss_gi.sec_jam = (p[1] >> 1) & 3U;
+		gnss_gi.sec_spf = (p[1] >> 4) & 7U;
+		gnss_gi.have_sec = true;
 	}
-	gi.sec_ver = p[0];
-	gi.sec_sig++;
-	k_spin_unlock(&lock, k);
+	gnss_gi.sec_ver = p[0];
+	gnss_gi.sec_sig++;
+	k_spin_unlock(&gnss_lock, k);
 }
 
-static K_SEM_DEFINE(svin_done_sem, 0, 1);
+K_SEM_DEFINE(gnss_svin_done_sem, 0, 1);
 
 static void on_tim_svin(const uint8_t *p, uint16_t len)
 {
 	if (len < 28) {
 		return;
 	}
-	k_spinlock_key_t k = k_spin_lock(&lock);
-	bool was_active = gi.svin_active;
+	k_spinlock_key_t k = k_spin_lock(&gnss_lock);
+	bool was_active = gnss_gi.svin_active;
 
-	gi.svin_dur = sys_get_le32(p);
-	gi.svin_x = (int32_t)sys_get_le32(p + 4);
-	gi.svin_y = (int32_t)sys_get_le32(p + 8);
-	gi.svin_z = (int32_t)sys_get_le32(p + 12);
-	gi.svin_acc_m = sqrtf((float)sys_get_le32(p + 16)) / 1000.0f; /* meanV is mm^2 */
-	gi.svin_obs = sys_get_le32(p + 20);
-	gi.svin_valid = p[24] != 0;
-	gi.svin_active = p[25] != 0;
-	gi.tim_svin++;
-	bool done = gi.tmode == 1 && gi.svin_valid && !gi.svin_active && was_active &&
-		    gi.svin_dur >= SVIN_MIN_DUR_S;
+	gnss_gi.svin_dur = sys_get_le32(p);
+	gnss_gi.svin_x = (int32_t)sys_get_le32(p + 4);
+	gnss_gi.svin_y = (int32_t)sys_get_le32(p + 8);
+	gnss_gi.svin_z = (int32_t)sys_get_le32(p + 12);
+	gnss_gi.svin_acc_m = sqrtf((float)sys_get_le32(p + 16)) / 1000.0f; /* meanV is mm^2 */
+	gnss_gi.svin_obs = sys_get_le32(p + 20);
+	gnss_gi.svin_valid = p[24] != 0;
+	gnss_gi.svin_active = p[25] != 0;
+	gnss_gi.tim_svin++;
+	bool done = gnss_gi.tmode == 1 && gnss_gi.svin_valid && !gnss_gi.svin_active && was_active &&
+		    gnss_gi.svin_dur >= SVIN_MIN_DUR_S;
 
-	k_spin_unlock(&lock, k);
+	k_spin_unlock(&gnss_lock, k);
 	if (done) {
-		k_sem_give(&svin_done_sem);
+		k_sem_give(&gnss_svin_done_sem);
 	}
 }
 
 static void on_mon_ver(const uint8_t *p, uint16_t len)
 {
-	k_spinlock_key_t k = k_spin_lock(&lock);
+	k_spinlock_key_t k = k_spin_lock(&gnss_lock);
 
 	if (len >= 40) {
-		strncpy(gi.ver, (const char *)p, MIN(sizeof(gi.ver) - 1, 30));
+		strncpy(gnss_gi.ver, (const char *)p, MIN(sizeof(gnss_gi.ver) - 1, 30));
 		for (uint16_t o = 40; o + 30 <= len; o += 30) {
 			if (strncmp((const char *)p + o, "FWVER=", 6) == 0) {
-				strncpy(gi.fwver, (const char *)p + o + 6, MIN(sizeof(gi.fwver) - 1, 24));
+				strncpy(gnss_gi.fwver, (const char *)p + o + 6, MIN(sizeof(gnss_gi.fwver) - 1, 24));
 			}
 		}
 	}
-	k_spin_unlock(&lock, k);
-	k_sem_give(&ver_sem);
+	k_spin_unlock(&gnss_lock, k);
+	k_sem_give(&gnss_ver_sem);
 }
 
 static void ubx_dispatch(uint8_t cls, uint8_t id, const uint8_t *p, uint16_t len)
 {
-	gi.ubx_frames++;
+	gnss_gi.ubx_frames++;
 	switch ((cls << 8) | id) {
 	case 0x0D01: on_tim_tp(p, len); break;
 	case 0x0D04: on_tim_svin(p, len); break;
@@ -337,9 +315,9 @@ static void ubx_dispatch(uint8_t cls, uint8_t id, const uint8_t *p, uint16_t len
 		if (len >= 2 && p[0] == ack_cls && p[1] == ack_id) {
 			ack_res = id == 0x01;
 			if (id == 0x01) {
-				gi.acks++;
+				gnss_gi.acks++;
 			} else {
-				gi.naks++;
+				gnss_gi.naks++;
 			}
 			k_sem_give(&ack_sem);
 		}
@@ -357,8 +335,8 @@ static void ubx_dispatch(uint8_t cls, uint8_t id, const uint8_t *p, uint16_t len
 		}
 		break;
 	default:
-		gi.ubx_other++;
-		gi.last_other = (uint16_t)((cls << 8) | id);
+		gnss_gi.ubx_other++;
+		gnss_gi.last_other = (uint16_t)((cls << 8) | id);
 		break;
 	}
 }
@@ -408,7 +386,7 @@ static void gnss_rx_thread(void)
 					need = 4U + sys_get_le16(&f[2]) + 2U;
 					st = need <= sizeof(f) ? BODY : IDLE;
 					if (st == IDLE) {
-						gi.ubx_bad++;
+						gnss_gi.ubx_bad++;
 					}
 				}
 				break;
@@ -426,7 +404,7 @@ static void gnss_rx_thread(void)
 				if (a == f[need - 2] && b == f[need - 1]) {
 					ubx_dispatch(f[0], f[1], &f[4], (uint16_t)(need - 6));
 				} else {
-					gi.ubx_bad++;
+					gnss_gi.ubx_bad++;
 				}
 				st = IDLE;
 				break;
@@ -435,185 +413,13 @@ static void gnss_rx_thread(void)
 		}
 	}
 }
-K_THREAD_DEFINE(gnss_rx_tid, 2048, gnss_rx_thread, NULL, NULL, NULL, 5, 0, 0);
-
-/* ---- surveyed position in flash (storage.c record STORAGE_POS) ---- */
-struct pos_rec {
-	int32_t x, y, z;   /* ECEF cm */
-	uint32_t acc_01mm;
-	uint32_t dur_s;    /* 0: no position (erased) */
-};
-BUILD_ASSERT(sizeof(struct pos_rec) == STORAGE_DATA_LEN);
-
-static bool pos_load(struct pos_rec *r)
-{
-	return storage_get(STORAGE_POS, r) == 0 && r->dur_s != 0U;
-}
-
-static int pos_store(const struct pos_rec *r)
-{
-	static const struct pos_rec none;
-
-	return storage_put(STORAGE_POS, r != NULL ? r : &none);
-}
-
-/* ---- configuration thread ---- */
-static int apply_fixed(const struct pos_rec *r)
-{
-	const struct kv kv[] = {
-		{K_TMODE_MODE, 2}, {K_TMODE_POS_TYPE, 0},
-		{K_TMODE_ECEF_X, r->x}, {K_TMODE_ECEF_Y, r->y}, {K_TMODE_ECEF_Z, r->z},
-		{K_TMODE_ECEF_X_HP, 0}, {K_TMODE_ECEF_Y_HP, 0}, {K_TMODE_ECEF_Z_HP, 0},
-		{K_TMODE_FIXED_ACC, r->acc_01mm},
-	};
-	return valset(kv, ARRAY_SIZE(kv));
-}
-
-static int start_survey(void)
-{
-	const struct kv off[] = {{K_TMODE_MODE, 0}};
-	const struct kv kv[] = {
-		{K_TMODE_SVIN_DUR, SVIN_MIN_DUR_S}, {K_TMODE_SVIN_ACC, SVIN_ACC_01MM},
-		{K_TMODE_MODE, 1},
-	};
-	(void)valset(off, 1);
-	return valset(kv, ARRAY_SIZE(kv));
-}
-
-static void set_tmode(int m, float acc_m, uint32_t dur)
-{
-	k_spinlock_key_t k = k_spin_lock(&lock);
-
-	gi.tmode = m;
-	gi.fixed_acc_m = acc_m;
-	gi.fixed_dur_s = dur;
-	k_spin_unlock(&lock, k);
-}
-
-static void configure(void)
-{
-	static const struct { uint32_t key; uint8_t rate; const char *name; } out[] = {
-		{K_MSGOUT_TIM_TP, 1, "TIM-TP"}, {K_MSGOUT_NAV_SAT, 2, "NAV-SAT"},
-		{K_MSGOUT_MON_RF, 4, "MON-RF"}, {K_MSGOUT_SEC_SIG, 4, "SEC-SIG"},
-		{K_MSGOUT_TIM_SVIN, 4, "TIM-SVIN"},
-	};
-	struct pos_rec r;
-	uint64_t mode = 0;
-	int ret;
-
-	k_sem_reset(&ver_sem);
-	send_ubx(0x0A, 0x04, NULL, 0);
-	if (k_sem_take(&ver_sem, K_MSEC(1500)) != 0) {
-		printk("gnss: no answer to MON-VER poll: is F10T RX wired to D1?\n");
-		gi.tx_ok = false;
-		return;
-	}
-	gi.tx_ok = true;
-	printk("gnss: %s / %s\n", gi.ver, gi.fwver);
-	for (size_t i = 0; i < ARRAY_SIZE(out); i++) {
-		const struct kv kv = {out[i].key, out[i].rate};
-
-		ret = valset(&kv, 1);
-		printk("gnss: output %s every %u epochs: %s\n", out[i].name, out[i].rate,
-		       ret == 1 ? "ok" : ret == 0 ? "NAK" : "timeout");
-	}
-	ret = valget(K_TMODE_MODE, &mode);
-	printk("gnss: time mode in module: %d (%s)\n", (int)mode, ret ? "no answer" : "ok");
-	if (pos_load(&r)) {
-		if (mode == 2U) {
-			printk("gnss: fixed position already active\n");
-			ret = 1;
-		} else {
-			ret = apply_fixed(&r);
-		}
-		printk("gnss: fixed position from flash (acc %.2f m, survey %u s): %s\n",
-		       r.acc_01mm / 1e4, r.dur_s, ret == 1 ? "ok" : "FAILED");
-		if (ret == 1) {
-			set_tmode(2, r.acc_01mm / 1e4f, r.dur_s);
-		}
-	} else if (mode == 1U) {
-		const struct kv lim[] = {{K_TMODE_SVIN_DUR, SVIN_MIN_DUR_S},
-					 {K_TMODE_SVIN_ACC, SVIN_ACC_01MM}};
-		ret = valset(lim, ARRAY_SIZE(lim));
-		printk("gnss: survey-in already running in the module, limits %s\n",
-		       ret == 1 ? "updated" : "NOT updated");
-		set_tmode(1, 0, 0);
-	} else {
-		ret = start_survey();
-		printk("gnss: survey-in started (min %u s, %.1f m): %s\n", SVIN_MIN_DUR_S,
-		       SVIN_ACC_01MM / 1e4, ret == 1 ? "ok" : "FAILED");
-		set_tmode(ret == 1 ? 1 : 0, 0, 0);
-	}
-}
-
-void gnss_survey_restart(void)
-{
-	restart_req = true;
-}
-
-static void gnss_cfg_thread(void)
-{
-	uint32_t last_tp = 0;
-	int64_t last_tp_change = 0;
-
-	k_sleep(K_SECONDS(3));
-	configure();
-	while (true) {
-		hb_gnss++;
-		if (k_sem_take(&svin_done_sem, K_SECONDS(1)) == 0) {
-			struct pos_rec r;
-			k_spinlock_key_t k = k_spin_lock(&lock);
-
-			r.x = gi.svin_x;
-			r.y = gi.svin_y;
-			r.z = gi.svin_z;
-			r.acc_01mm = (uint32_t)(gi.svin_acc_m * 1e4f);
-			r.dur_s = gi.svin_dur;
-			k_spin_unlock(&lock, k);
-			int s = pos_store(&r);
-			int a = apply_fixed(&r);
-
-			printk("gnss: survey-in done after %u s, acc %.2f m: stored (%d), fixed mode %s\n",
-			       r.dur_s, r.acc_01mm / 1e4, s, a == 1 ? "ok" : "FAILED");
-			if (a == 1) {
-				set_tmode(2, r.acc_01mm / 1e4f, r.dur_s);
-			}
-		}
-		if (restart_req) {
-			restart_req = false;
-			int s = pos_store(NULL);
-			int a = start_survey();
-			k_spinlock_key_t k = k_spin_lock(&lock);
-
-			memset(sky_sum, 0, sizeof(sky_sum));
-			memset(sky_n, 0, sizeof(sky_n));
-			gi.svin_valid = false;
-			gi.svin_dur = 0;
-			k_spin_unlock(&lock, k);
-			printk("gnss: antenna moved: position erased (%d), survey restarted (%s)\n", s,
-			       a == 1 ? "ok" : "FAILED");
-			set_tmode(a == 1 ? 1 : 0, 0, 0);
-		}
-		/* module restarted (power glitch) or never configured: TIM-TP stops */
-		if (gi.tim_tp != last_tp) {
-			last_tp = gi.tim_tp;
-			last_tp_change = k_uptime_get();
-		} else if (k_uptime_get() - last_tp_change > 30000) {
-			printk("gnss: no TIM-TP for 30 s, configuring again\n");
-			configure();
-			last_tp_change = k_uptime_get();
-		}
-	}
-}
-K_THREAD_DEFINE(gnss_cfg_tid, 2048, gnss_cfg_thread, NULL, NULL, NULL, 7, 0, 0);
+K_THREAD_DEFINE(gnss_rx_tid, 2048, gnss_rx_thread, NULL, NULL, NULL, 5, 0, K_TICKS_FOREVER);
 
 /* ---- API ---- */
-volatile uint32_t hb_gnss;
-
 int gnss_qerr_for(uint32_t edge_ms, int32_t *qerr_ps, uint32_t *tow_ms)
 {
 	int ok = 0;
-	k_spinlock_key_t k = k_spin_lock(&lock);
+	k_spinlock_key_t k = k_spin_lock(&gnss_lock);
 	uint32_t age = edge_ms - tp.rx_ms;
 
 	/* TIM-TP describes the next pulse, so it must have arrived within the second before
@@ -625,7 +431,7 @@ int gnss_qerr_for(uint32_t edge_ms, int32_t *qerr_ps, uint32_t *tow_ms)
 		ok = 1;
 	}
 	tp.fresh = false;
-	k_spin_unlock(&lock, k);
+	k_spin_unlock(&gnss_lock, k);
 	return ok;
 }
 
@@ -644,20 +450,26 @@ uint32_t tp_tow_offset_s(void)
 
 void gnss_get(struct gnss_info *out)
 {
-	k_spinlock_key_t k = k_spin_lock(&lock);
+	k_spinlock_key_t k = k_spin_lock(&gnss_lock);
 
-	*out = gi;
+	*out = gnss_gi;
 	out->rx_overrun = rx_overrun;
-	k_spin_unlock(&lock, k);
+	k_spin_unlock(&gnss_lock, k);
 }
 
 void gnss_sky_get(uint8_t *cno, uint32_t *n)
 {
-	k_spinlock_key_t k = k_spin_lock(&lock);
+	k_spinlock_key_t k = k_spin_lock(&gnss_lock);
 
 	for (int i = 0; i < SKY_AZ * SKY_EL; i++) {
-		cno[i] = sky_n[i] ? (uint8_t)(sky_sum[i] / sky_n[i]) : 0U;
-		n[i] = sky_n[i];
+		cno[i] = gnss_sky_n[i] ? (uint8_t)(gnss_sky_sum[i] / gnss_sky_n[i]) : 0U;
+		n[i] = gnss_sky_n[i];
 	}
-	k_spin_unlock(&lock, k);
+	k_spin_unlock(&gnss_lock, k);
+}
+
+void gnss_start(void)
+{
+	k_thread_start(gnss_rx_tid);
+	gnss_cfg_start();
 }

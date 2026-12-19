@@ -18,7 +18,11 @@
 #include <string.h>
 #include <math.h>
 
-#include "timing.h"
+#include "tempco.h"
+#include "servo.h"
+#include "upstream.h"
+#include "storage.h"
+#include "history.h"
 
 #define T0_C        40.0
 #define TAU_MIN     4320.0     /* forgetting time constant: 3 days of minute samples */
@@ -286,4 +290,9 @@ static void tempco_main(void)
 		tn = 0U;
 	}
 }
-K_THREAD_DEFINE(tempco_tid, 2048, tempco_main, NULL, NULL, NULL, 9, 0, 0);
+K_THREAD_DEFINE(tempco_tid, 2048, tempco_main, NULL, NULL, NULL, 9, 0, K_TICKS_FOREVER);
+
+void tempco_start(void)
+{
+	k_thread_start(tempco_tid);
+}

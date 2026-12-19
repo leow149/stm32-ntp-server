@@ -1,0 +1,18 @@
+/* Policy: which reference the NTP server announces. */
+#ifndef REFERENCE_H_
+#define REFERENCE_H_
+
+#include <stdint.h>
+#include <stdbool.h>
+
+struct ref_info {
+	bool sync;
+	uint8_t stratum;
+	uint8_t li;
+	uint32_t refid;    /* network order */
+	uint32_t disp_us;
+};
+
+void ntp_select_ref(struct ref_info *r);
+
+#endif /* REFERENCE_H_ */

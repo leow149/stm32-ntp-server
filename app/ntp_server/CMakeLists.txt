@@ -6,7 +6,10 @@ endif()
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(ntp_server)
-target_sources(app PRIVATE src/main.c src/servo.c src/ntp.c src/upstream.c src/iid_secret.c src/web.c src/gnss.c src/storage.c src/tempco.c src/netlog.c)
+target_sources(app PRIVATE src/main.c src/health.c src/fwupdate.c src/netcfg.c src/timebase.c
+	src/pps.c src/nmea.c src/servo.c src/gnss.c src/gnss_cfg.c src/tempco.c src/storage.c
+	src/netlog.c src/iid_secret.c src/reference.c src/ntp.c src/upstream.c
+	src/web.c src/webbuf.c src/history.c src/metrics.c src/status.c)
 
 set(gen_dir ${ZEPHYR_BINARY_DIR}/include/generated)
 generate_inc_file_for_target(app src/dashboard.html ${gen_dir}/dashboard.html.gz.inc --gzip)

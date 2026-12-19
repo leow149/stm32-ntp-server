@@ -9,7 +9,7 @@
 #include <zephyr/sys/atomic.h>
 #include <stdio.h>
 
-#include "timing.h"
+#include "netlog.h"
 
 #define RING 8192U
 

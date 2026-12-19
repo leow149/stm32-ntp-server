@@ -5,13 +5,17 @@
  */
 #include <zephyr/kernel.h>
 #include <zephyr/net/socket.h>
-#include <zephyr/drivers/ptp_clock.h>
 #include <zephyr/sys/byteorder.h>
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
 
-#include "timing.h"
+#include "upstream.h"
+#include "ntp.h"
+#include "servo.h"
+#include "tempco.h"
+#include "timebase.h"
+#include "health.h"
 
 #define POLL_S          64
 #define RESOLVE_EVERY   16        /* polls between DNS refreshes */
@@ -20,7 +24,6 @@
 #define STEP_NS         128000000LL
 #define KP_F            (1.0 / (8.0 * POLL_S))   /* remove offset over ~8 polls */
 #define KI_F            (KP_F / 16.0)
-#define NTP_UNIX_OFFSET 2208988800ULL
 
 static const char *const names[] = {
 	"ptbtime1.ptb.de", "ptbtime2.ptb.de", "ptbtime3.ptb.de", "de.pool.ntp.org",
@@ -36,36 +39,10 @@ struct srv {
 };
 
 volatile struct fallback_state fb;
-volatile uint32_t hb_up;
 static struct srv srvs[MAX_SRV];
 static int nsrv;
-static const struct device *const ptp = DEVICE_DT_GET(DT_NODELABEL(ptp_clock));
 static double fb_integ;
 static bool leap_done_this_month;
-
-static int64_t ptp_ns(void)
-{
-	struct net_ptp_time t;
-
-	ptp_clock_get(ptp, &t);
-	return (int64_t)t.second * NSEC_PER_SEC + t.nanosecond;
-}
-
-static uint64_t ns_to_ntp(int64_t ns)
-{
-	uint64_t sec = (uint64_t)(ns / NSEC_PER_SEC) + NTP_UNIX_OFFSET;
-	uint64_t frac = ((uint64_t)(ns % NSEC_PER_SEC) << 32) / NSEC_PER_SEC;
-
-	return (sec << 32) | frac;
-}
-
-static int64_t ntp_to_ns(uint64_t ntp)
-{
-	int64_t sec = (int64_t)(ntp >> 32) - (int64_t)NTP_UNIX_OFFSET;
-
-	return sec * NSEC_PER_SEC +
-	       (int64_t)(((ntp & 0xFFFFFFFFULL) * NSEC_PER_SEC + (1ULL << 31)) >> 32);
-}
 
 static void resolve_all(void)
 {
@@ -115,8 +92,8 @@ static int query(int sock, struct srv *s)
 	/* drain stale replies */
 	while (zsock_recv(sock, rsp, sizeof(rsp), ZSOCK_MSG_DONTWAIT) > 0) {
 	}
-	t1 = ptp_ns() + ntp_tx_corr_ns();
-	t1_ntp = ns_to_ntp(t1);
+	t1 = timebase_now_ns() + ntp_tx_corr_ns();
+	t1_ntp = timebase_ntp_from_ns(t1);
 	sys_put_be64(t1_ntp, &pkt[40]);
 	if (zsock_sendto(sock, pkt, sizeof(pkt), 0, (struct net_sockaddr *)&s->addr,
 			 sizeof(s->addr)) != sizeof(pkt)) {
@@ -138,14 +115,14 @@ static int query(int sock, struct srv *s)
 		}
 	}
 	if (t4 == 0) {
-		t4 = ptp_ns();
+		t4 = timebase_now_ns();
 	}
 	if (n < 48 || (rsp[0] & 0x7) != 4 || rsp[1] == 0U || rsp[1] > 15U ||
 	    (rsp[0] >> 6) == 3U || sys_get_be64(&rsp[24]) != t1_ntp) {
 		return -EINVAL;
 	}
-	t2 = ntp_to_ns(sys_get_be64(&rsp[32]));
-	t3 = ntp_to_ns(sys_get_be64(&rsp[40]));
+	t2 = timebase_ntp_to_ns(sys_get_be64(&rsp[32]));
+	t3 = timebase_ntp_to_ns(sys_get_be64(&rsp[40]));
 	s->off[s->idx] = ((t2 - t1) + (t3 - t4)) / 2;
 	s->dly[s->idx] = (t4 - t1) - (t3 - t2);
 	s->idx = (s->idx + 1U) % NSAMP;
@@ -271,11 +248,11 @@ static void steer(void)
 	}
 	if (!servo.stepped || llabs(off) > STEP_NS) {
 		struct net_ptp_time t;
-		int64_t ns = ptp_ns() + off;
+		int64_t ns = timebase_now_ns() + off;
 
 		t.second = (uint64_t)(ns / NSEC_PER_SEC);
 		t.nanosecond = (uint32_t)(ns % NSEC_PER_SEC);
-		ptp_clock_set(ptp, &t);
+		timebase_set(&t);
 		printk("upstream: STEP %+lld ns from NTP\n", (long long)off);
 		for (int i = 0; i < nsrv; i++) {
 			srvs[i].n = 0U; /* old samples refer to the old clock */
@@ -284,14 +261,14 @@ static void steer(void)
 	}
 	fb_integ += KI_F * (double)off;
 	rate = fb_integ + KP_F * (double)off;
-	ptp_clock_rate_adjust(ptp, 1.0 + rate * 1e-9);
+	timebase_set_rate(rate);
 	servo.rate_ppb = rate;
 }
 
 /* Leap second: at 00:00:00 UTC after the last day of June/December. */
 static void leap_check(void)
 {
-	time_t now = (time_t)(ptp_ns() / NSEC_PER_SEC);
+	time_t now = (time_t)(timebase_now_ns() / NSEC_PER_SEC);
 	struct tm tm;
 	int64_t to_midnight;
 
@@ -310,16 +287,16 @@ static void leap_check(void)
 		return;
 	}
 	k_sleep(K_MSEC((to_midnight - 1) * 1000));
-	while ((ptp_ns() / NSEC_PER_SEC) % 86400 != 0) {
+	while ((timebase_now_ns() / NSEC_PER_SEC) % 86400 != 0) {
 		k_busy_wait(50);
 	}
 	{
 		struct net_ptp_time t;
-		int64_t ns = ptp_ns() + (fb.leap == 1U ? -NSEC_PER_SEC : NSEC_PER_SEC);
+		int64_t ns = timebase_now_ns() + (fb.leap == 1U ? -NSEC_PER_SEC : NSEC_PER_SEC);
 
 		t.second = (uint64_t)(ns / NSEC_PER_SEC);
 		t.nanosecond = (uint32_t)(ns % NSEC_PER_SEC);
-		ptp_clock_set(ptp, &t);
+		timebase_set(&t);
 	}
 	printk("upstream: LEAP SECOND %s executed\n", fb.leap == 1U ? "insert" : "delete");
 	leap_done_this_month = true;
@@ -328,6 +305,7 @@ static void leap_check(void)
 
 static void upstream_main(void)
 {
+	k_sleep(K_MSEC(15000)); /* let the network and the GPS lock come up first */
 	uint8_t ts = ZSOCK_SOF_TIMESTAMPING_RX_HARDWARE;
 	int sock = zsock_socket(NET_AF_INET, NET_SOCK_DGRAM, NET_IPPROTO_UDP);
 	uint32_t polls = 0U;
@@ -345,7 +323,7 @@ static void upstream_main(void)
 		}
 		polls++;
 		for (int i = 0; i < nsrv; i++) {
-			hb_up++;
+			health_beat(HB_UPSTREAM);
 			int r = query(sock, &srvs[i]);
 			struct srv *s = &srvs[i];
 
@@ -370,10 +348,15 @@ static void upstream_main(void)
 		steer();
 		leap_check();
 		for (int i = 0; i < POLL_S; i++) {
-			hb_up++;
+			health_beat(HB_UPSTREAM);
 			k_sleep(K_SECONDS(1));
 		}
 	}
 }
 
-K_THREAD_DEFINE(upstream_tid, 4096, upstream_main, NULL, NULL, NULL, 6, 0, 15000);
+K_THREAD_DEFINE(upstream_tid, 4096, upstream_main, NULL, NULL, NULL, 6, 0, K_TICKS_FOREVER);
+
+void upstream_start(void)
+{
+	k_thread_start(upstream_tid);
+}

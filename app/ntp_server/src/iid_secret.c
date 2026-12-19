@@ -2,7 +2,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "timing.h"
+#include "storage.h"
 
 int net_ipv6_iid_stable_secret_get(uint8_t *secret, size_t len)
 {

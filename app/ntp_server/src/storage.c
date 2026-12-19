@@ -14,7 +14,7 @@
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/crc.h>
 
-#include "timing.h"
+#include "storage.h"
 
 #define IID_MAGIC 0x49494431U /* "IID1" */
 #define REC_MAGIC 0x52454331U /* "REC1" */

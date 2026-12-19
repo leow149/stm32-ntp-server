@@ -1,0 +1,90 @@
+/* Buffered socket writer for the web pages and the snapshot of everything they show. */
+#include <zephyr/kernel.h>
+#include <zephyr/net/socket.h>
+#include <stdarg.h>
+#include <string.h>
+
+#include "web_priv.h"
+#include "servo.h"
+#include "ntp.h"
+#include "reference.h"
+#include "gnss.h"
+#include "nmea.h"
+#include "tempco.h"
+#include "upstream.h"
+#include "history.h"
+#include "timebase.h"
+
+struct snap web_snap; /* web thread only */
+
+void wflush(struct wbuf *w)
+{
+	size_t off = 0;
+
+	while (off < w->n && !w->err) {
+		ssize_t r = zsock_send(w->fd, w->b + off, w->n - off, 0);
+
+		if (r <= 0) {
+			w->err = true;
+			break;
+		}
+		off += (size_t)r;
+	}
+	w->n = 0;
+}
+
+void wput(struct wbuf *w, const void *d, size_t len)
+{
+	const char *p = d;
+
+	while (len > 0 && !w->err) {
+		size_t c = MIN(len, sizeof(w->b) - w->n);
+
+		memcpy(w->b + w->n, p, c);
+		w->n += c;
+		p += c;
+		len -= c;
+		if (w->n == sizeof(w->b)) {
+			wflush(w);
+		}
+	}
+}
+
+void wpr(struct wbuf *w, const char *fmt, ...)
+{
+	char tmp[256];
+	va_list ap;
+	int n;
+
+	va_start(ap, fmt);
+	n = vsnprintk(tmp, sizeof(tmp), fmt, ap);
+	va_end(ap);
+	if (n > 0) {
+		wput(w, tmp, MIN((size_t)n, sizeof(tmp) - 1));
+	}
+}
+
+
+void take_snap(struct snap *s)
+{
+	struct net_ptp_time t;
+
+	timebase_get(&t);
+	s->now_unix = (int64_t)t.second;
+	s->uptime_s = k_uptime_get() / 1000;
+	ntp_select_ref(&s->ref);
+	if (s->ref.stratum <= 1U || s->ref.stratum >= 16U) { /* ASCII refid (GPS, INIT) */
+		memcpy(s->refid, &s->ref.refid, 4);
+		s->refid[4] = '\0';
+	} else {
+		net_addr_ntop(NET_AF_INET, &s->ref.refid, s->refid, sizeof(s->refid));
+	}
+	ntp_get_counters(&s->nc);
+	gps_get(&s->fix, &s->sats, &s->nmea_lines, &s->nmea_bad);
+	gnss_get(&s->g);
+	tempco_get(&s->tc);
+	s->pps_age_ms = servo.last_pps_ms ? k_uptime_get() - servo.last_pps_ms : -1;
+	s->nup = upstream_get(s->up, MAX_UP);
+	s->ncl = ntp_get_clients(s->cl, MAX_CL);
+	s->have_min = hist_last_minute(&s->min_rms, &s->min_max);
+}
