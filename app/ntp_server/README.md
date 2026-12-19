@@ -128,7 +128,7 @@ is reset before that, MCUboot boots the previous image again (tested). Each buil
   seconds as outliers instead of stepping (a step/phase jump needs 3 consistent seconds).
 - Fallback if the network path is broken: SWD (`pyocd flash ... build/mcuboot/zephyr/zephyr.hex` and
   `build/ntp_server/zephyr/zephyr.signed.confirmed.hex`).
-- `/log`: copy of the console in a 32 KiB DTCM ring that survives soft resets (watchdog, fatal
+- `/log`: copy of the console in a 16 KiB RAM ring that survives soft resets (watchdog, fatal
   error), so the text before a crash is readable after it. Minimal logging (errors) is on, so fault
   dumps land there too.
 
@@ -197,7 +197,7 @@ The prediction error is tracked on data the model has not seen.
 - Holdover sigma adds half of the model's predicted frequency change since the last PPS (all of it
   outside the temperatures seen since boot): die self-heating and extrapolation.
 - Temperature model saved every 4 h instead of hourly (fewer storage compactions).
-- `/log`: 32 KiB ring in DTCM; upstream details only hourly, on changes and while the fallback
+- `/log`: 16 KiB ring (not DTCM: the SoC init zeroes DTCM at boot); upstream details only hourly, on changes and while the fallback
   steers.
 - `/history.json` before the clock is set: empty arrays (was an out-of-bounds read).
 - Clock steps under 4 s (leap seconds) use the hardware add/subtract in steps < 1 s.
@@ -208,3 +208,14 @@ The prediction error is tracked on data the model has not seen.
 Not done: hardware TX timestamps for the upstream client's own requests (its ~100-300 us send
 bias is absorbed by the learnt upstream bias); smaller `NET_MAX_CONTEXTS` (it also sizes the TCP
 slab, but too few contexts broke HTTP before); per-client metric labels kept (32 at most).
+
+### Incident 2026-12-19 ~13:52 UTC: fallback served a wrong date for ~8 min
+
+After an update the GPS had no fix, so the NTP fallback set the clock (correctly), but on the
+next poll it stepped again by +1.8e9 s, and again on every poll: after a step, `n` was reset to 0
+but not the ring index, and the min-delay search scanned slots `0..n-1`, so a pre-step sample
+(offset = whole epoch) looked fresh. Old bug, hidden while GPS always set the clock first. The
+board answered stratum 2 with a 2004/2083 date; chrony on the router, a VM host and a NAS
+rejected it (no selectable sources), monitoring-host unaffected. Fixed: the search covers the `n`
+newest ring slots, the index resets with `n`, and after the clock was set from NTP once a further
+step over 1000 s is refused (fallback goes inactive, the server announces unsynchronised).

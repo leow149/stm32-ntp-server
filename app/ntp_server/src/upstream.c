@@ -177,6 +177,23 @@ static int query(int sock, struct srv *s)
 	return 0;
 }
 
+/* min-delay sample among the n newest (the ring is written at idx, so after a reset of n
+ * the valid samples are not slots 0..n-1)
+ */
+static int best_idx(const struct srv *s)
+{
+	int b = (s->idx + NSAMP - 1U) % NSAMP;
+
+	for (int k = 1; k < s->n; k++) {
+		int j = (s->idx + NSAMP - 1U - k) % NSAMP;
+
+		if (s->dly[j] < s->dly[b]) {
+			b = j;
+		}
+	}
+	return b;
+}
+
 static int cmp64(const void *a, const void *b)
 {
 	int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
@@ -192,7 +209,7 @@ int upstream_get(struct up_info *o, int max)
 	k_mutex_lock(&srv_lock, K_FOREVER);
 	for (int i = 0; i < nsrv && n < max; i++, n++) {
 		struct srv *s = &srvs[i];
-		int b = 0;
+		int b = best_idx(s);
 
 		o[n].name = s->name;
 		o[n].have_addr = s->have_addr;
@@ -203,11 +220,6 @@ int upstream_get(struct up_info *o, int max)
 		o[n].n = s->n;
 		o[n].stratum = s->stratum;
 		o[n].li = s->li;
-		for (int k = 1; k < s->n; k++) {
-			if (s->dly[k] < s->dly[b]) {
-				b = k;
-			}
-		}
 		o[n].off_ns = s->n ? s->off[b] : 0;
 		o[n].dly_ns = s->n ? s->dly[b] : 0;
 		o[n].age_s = s->last_ok_ms ? (int32_t)((k_uptime_get() - s->last_ok_ms) / 1000) : -1;
@@ -233,15 +245,10 @@ static void combine(void)
 	fresh_cnt = 0;
 	for (int i = 0; i < nsrv; i++) {
 		struct srv *s = &srvs[i];
-		int b = 0;
+		int b = best_idx(s);
 
 		if (s->n == 0U || k_uptime_get() - s->last_ok_ms > 4 * POLL_S * 1000) {
 			continue;
-		}
-		for (int k = 1; k < s->n; k++) {
-			if (s->dly[k] < s->dly[b]) {
-				b = k;
-			}
 		}
 		offs[cnt++] = s->off[b];
 		/* steering uses each sample once (RFC 5905 clock filter): a best sample that was
@@ -313,6 +320,14 @@ static void steer(void)
 		printk("upstream: PPS lost and holdover expired, NTP fallback active (rate %.1f ppb, "
 		       "bias %lld us)\n", fb_integ, (long long)(fb.bias_ns / 1000));
 	}
+	if (fb_stepped && llabs(off) > 1000LL * NSEC_PER_SEC) {
+		/* the clock was set from NTP before: a jump this large again means bad data,
+		 * never act on it
+		 */
+		printk("upstream: refusing implausible step %+lld s\n", (long long)(off / NSEC_PER_SEC));
+		fb.active = false;
+		return;
+	}
 	if ((!sv.stepped && !fb_stepped) || llabs(off) > STEP_NS) {
 		timebase_step(off);
 		fb_stepped = true;
@@ -320,6 +335,8 @@ static void steer(void)
 		k_mutex_lock(&srv_lock, K_FOREVER);
 		for (int i = 0; i < nsrv; i++) {
 			srvs[i].n = 0U; /* old samples refer to the old clock */
+			srvs[i].idx = 0U;
+			srvs[i].used_seq = srvs[i].nseq;
 		}
 		k_mutex_unlock(&srv_lock);
 		return;

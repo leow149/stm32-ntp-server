@@ -1,5 +1,5 @@
 /*
- * Console copy for /log: every printk character also goes into a 32 KiB RAM ring, with the
+ * Console copy for /log: every printk character also goes into a 16 KiB RAM ring, with the
  * uptime at the start of each line. Needed once the board runs without the ST-LINK console.
  * The ring survives soft resets.
  */
@@ -11,15 +11,16 @@
 
 #include "netlog.h"
 
-#define RING 32768U
+#define RING 16384U
 
-/* in DTCM .noinit (otherwise unused): survives a soft reset (watchdog, fatal error), so /log
- * shows what happened before it; lost on power loss
+/* in .noinit: survives a soft reset (watchdog, fatal error), so /log shows what happened
+ * before it; lost on power loss. Not DTCM: the STM32H7 SoC init zeroes all of DTCM at every
+ * boot (ECC initialisation).
  */
-#define NETLOG_MAGIC 0x4E4C4F47U /* "NLOG" */
-static __dtcm_noinit_section char ring[RING];
-static __dtcm_noinit_section atomic_t head;          /* total characters written */
-static __dtcm_noinit_section uint32_t magic, magic_inv;
+#define NETLOG_MAGIC 0x4E4C4F48U /* "NLOH": changed with the ring size */
+static __noinit char ring[RING];
+static __noinit atomic_t head;          /* total characters written */
+static __noinit uint32_t magic, magic_inv;
 static printk_hook_fn_t orig;
 static bool bol = true;
 

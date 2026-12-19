@@ -270,7 +270,8 @@ function dataTable(el, xs, ys, n, fmtT, fmtV, head) {
 }
 
 /* ---- data ---- */
-let hist = null, last = null, prevRx = null, histAt = 0;
+let hist = null, last = null, histAt = 0;
+const rxWin = [];
 function drawSec() {
   if (!hist) return;
   const xs = hist.err.map((_, i) => hist.t0 + i);
@@ -312,7 +313,7 @@ function scatterChart(el, pts, tc) {
   if (x1 - x0 < 1) { const c = (x0 + x1) / 2; x0 = c - 0.5; x1 = c + 0.5; }
   const model = t => tc.theta[0] + tc.theta[1] * (t - tc.t0) + tc.theta[2] * (t - tc.t0) ** 2;
   const ys = pts.map(p => p[1]);
-  if (tc && tc.neff >= 10) { ys.push(model(x0), model(x1)); }
+  if (tc && (tc.loaded || tc.neff >= 10)) { ys.push(model(x0), model(x1)); }
   let lo = Math.min(...ys), hi = Math.max(...ys);
   if (hi - lo < 20) { const c = (hi + lo) / 2; lo = c - 10; hi = c + 10; }
   const ys_ = niceStep(hi - lo, 4); lo = Math.floor(lo / ys_) * ys_; hi = Math.ceil(hi / ys_) * ys_;
@@ -322,7 +323,7 @@ function scatterChart(el, pts, tc) {
   for (let v = lo; v <= hi + ys_ / 2; v += ys_) g += `<line class="gridl" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/><text class="axis" x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${v.toFixed(0)}</text>`;
   for (let t = x0; t <= x1 + xs_ / 2; t += xs_) g += `<text class="axis" x="${X(t)}" y="${H - 6}" text-anchor="middle">${t.toFixed(xs_ < 1 ? 1 : 0)} °C</text>`;
   pts.forEach((p, i) => g += `<circle class="pt" data-i="${i}" cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="4" fill="var(--series)" fill-opacity="0.45" stroke="var(--surface)" stroke-width="1"/>`);
-  if (tc && tc.neff >= 10) {
+  if (tc && (tc.loaded || tc.neff >= 10)) {
     let d = "";
     for (let k = 0; k <= 40; k++) { const t = x0 + (x1 - x0) * k / 40; d += (k ? "L" : "M") + X(t).toFixed(1) + " " + Y(model(t)).toFixed(1); }
     g += `<path d="${d}" fill="none" stroke="var(--text)" stroke-width="2" stroke-dasharray="6 4"/>`;
@@ -451,8 +452,15 @@ function render(s) {
   $("t-gnss").textContent = s.gnss.sat_age_ms >= 0 && s.gnss.sat_age_ms < 10000 ? `${s.gnss.used} / ${s.gnss.sv.length} sats` : (s.gnss.fix > 0 ? s.gnss.sats + " satellites" : "no fix");
   $("t-gnss-d").textContent = (gm === 2 ? "fixed position" : gm === 1 ? "survey " + Math.min(100, s.gnss.tmode.svin_dur / s.gnss.tmode.svin_min_s * 100).toFixed(0) + " %" : "GGA fix " + s.gnss.fix) + " · locked " + fmtDur(s.servo.locked_s);
   renderRx(s.gnss);
-  if (prevRx && s.now > prevRx.now) $("t-load").textContent = ((s.ntp.rx - prevRx.rx) / (s.now - prevRx.now)).toFixed(1) + " req/s";
-  prevRx = {rx: s.ntp.rx, now: s.now};
+  /* request rate over the last 5 min (a 2 s window shows 0 most of the time on a quiet LAN) */
+  rxWin.push({rx: s.ntp.rx, now: s.now});
+  while (rxWin.length > 2 && s.now - rxWin[0].now > 300) rxWin.shift();
+  if (rxWin.length > 1 && s.ntp.rx < rxWin[0].rx) rxWin.splice(0, rxWin.length - 1); /* reboot */
+  const w0 = rxWin[0], dt = s.now - w0.now;
+  if (dt >= 10) {
+    const r = (s.ntp.rx - w0.rx) / dt;
+    $("t-load").textContent = r >= 1 ? r.toFixed(1) + " req/s" : (r * 60).toFixed(1) + " req/min";
+  }
   $("t-load-d").textContent = s.ntp.tx + " responses · " + s.ntp.xleave + " interleaved";
   const act = s.clients.filter(c => c.age_s < 900);
   $("t-cl").textContent = act.length;

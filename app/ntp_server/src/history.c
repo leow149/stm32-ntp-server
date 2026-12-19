@@ -88,6 +88,12 @@ void hist_pps(uint64_t sec, int64_t err_ns, double rate_ppb)
 	K_SPINLOCK(&hlock) {
 		struct min_slot *ms = slot((uint32_t)(sec / 60U));
 
+		/* first sample since boot: everything before it is a gap, not 0 ns */
+		if (sec_last == 0) {
+			for (int i = 0; i < SEC_HIST; i++) {
+				sec_err[i] = NO_ERR;
+			}
+		}
 		/* mark skipped seconds as gaps (at most one ring's worth) */
 		if (sec_last != 0 && (int64_t)sec > sec_last) {
 			for (int64_t t = MAX(sec_last + 1, (int64_t)sec - SEC_HIST + 1);
