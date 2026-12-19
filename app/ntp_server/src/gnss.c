@@ -214,10 +214,13 @@ bool gnss_leap(int8_t *change, int32_t *to_event_s)
 
 static void on_nav_sat(const uint8_t *p, uint16_t len)
 {
-	int n = p[5];
-	int used = 0, cnosum = 0, cnomax = 0;
+	int n, used = 0, cnosum = 0, cnomax = 0;
 
-	if (len < 8 || len < 8 + 12 * n) {
+	if (len < 8) {
+		return;
+	}
+	n = p[5];
+	if (len < 8 + 12 * n) {
 		return;
 	}
 	k_spinlock_key_t k = k_spin_lock(&gnss_lock);

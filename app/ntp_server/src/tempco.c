@@ -27,7 +27,9 @@
 
 #define T0_C        40.0
 #define TAU_MIN     4320.0     /* forgetting time constant: 3 days of minute samples */
-#define SAVE_MIN    60U        /* save the model hourly (updates reboot the board) */
+#define SAVE_MIN    240U       /* save the model every 4 h (a 3-day model loses little on an
+				* update reboot; fewer records, fewer sector compactions)
+				*/
 #define MIN_PPS     45U        /* locked PPS needed for a minute sample */
 #define TRAINED_N   60.0       /* effective samples before the model is trusted */
 #define SIGMA_UNTRAINED_PPB 200.0
@@ -35,6 +37,10 @@
 
 static const struct device *const dts = DEVICE_DT_GET(DT_NODELABEL(digi_die_temp));
 
+/* lock: everything other threads read (theta, neff, resid2, loaded, temperatures, pps_*).
+ * S, B, prior and ridge belong to the tempco thread, which also is the only writer of theta,
+ * so it reads theta without the lock.
+ */
 static struct k_spinlock lock;
 static double S[3][3], B[3];   /* decayed sums of x x^T and x y */
 static double prior[3], ridge[3];
@@ -42,7 +48,9 @@ static double theta[3];
 static double neff;            /* decayed sample count */
 static double resid2 = -1.0;   /* EWMA of squared prediction error (ppb^2) */
 static bool loaded;
-static volatile float temp_c = NAN;
+static float temp_c = NAN;
+static float t_lock = NAN;     /* die temperature at the last locked PPS */
+static float t_lo = NAN, t_hi = NAN; /* range of the minute samples since boot */
 static double pps_sum;
 static uint32_t pps_n;
 
@@ -70,8 +78,10 @@ static double predict_at(double t)
 	return theta[0] + theta[1] * x[1] + theta[2] * x[2];
 }
 
-/* theta = (S + R)^-1 (B + R prior), 3x3 Gauss-Jordan with partial pivoting */
-static void solve(void)
+/* th = (S + R)^-1 (B + R prior), 3x3 Gauss-Jordan with partial pivoting; th unchanged if
+ * singular
+ */
+static void solve(double th[3])
 {
 	double a[3][4];
 
@@ -109,19 +119,19 @@ static void solve(void)
 		}
 	}
 	for (int i = 0; i < 3; i++) {
-		theta[i] = a[i][3] / a[i][i];
+		th[i] = a[i][3] / a[i][i];
 	}
 }
 
+/* tempco thread: the fit runs without the lock, only the result is published under it */
 static void add_sample(double t, double y)
 {
-	double x[3], lam = exp(-1.0 / TAU_MIN);
-	k_spinlock_key_t k = k_spin_lock(&lock);
+	double x[3], th[3], lam = exp(-1.0 / TAU_MIN), r2 = resid2;
 
 	if (neff >= 10.0 || loaded) { /* score the model on data it has not seen */
 		double e = y - predict_at(t);
 
-		resid2 = resid2 < 0.0 ? e * e : 0.95 * resid2 + 0.05 * e * e;
+		r2 = r2 < 0.0 ? e * e : 0.95 * r2 + 0.05 * e * e;
 	}
 	if (!loaded && neff == 0.0) {
 		prior[0] = y; /* first start: flat line at the first measured frequency */
@@ -133,8 +143,15 @@ static void add_sample(double t, double y)
 		}
 		B[i] = lam * B[i] + x[i] * y;
 	}
+	memcpy(th, theta, sizeof(th));
+	solve(th);
+	k_spinlock_key_t k = k_spin_lock(&lock);
+
+	memcpy(theta, th, sizeof(th));
 	neff = lam * neff + 1.0;
-	solve();
+	resid2 = r2;
+	t_lo = isnan(t_lo) ? (float)t : MIN(t_lo, (float)t);
+	t_hi = isnan(t_hi) ? (float)t : MAX(t_hi, (float)t);
 	k_spin_unlock(&lock, k);
 }
 
@@ -152,10 +169,11 @@ void tempco_add_pps(double freq_ppb, uint32_t locked_n)
 
 bool tempco_predict(double *freq_ppb)
 {
-	float t = temp_c;
+	float t;
 	bool ok;
 	k_spinlock_key_t k = k_spin_lock(&lock);
 
+	t = temp_c;
 	ok = !isnan(t) && (loaded || neff >= 10.0);
 	if (ok) {
 		*freq_ppb = predict_at(t);
@@ -164,13 +182,29 @@ bool tempco_predict(double *freq_ppb)
 	return ok;
 }
 
-/* 1 sigma frequency error expected in holdover */
+/*
+ * Frequency error expected in holdover (2 x the model's prediction RMS), plus a share of the
+ * frequency change the model predicts since the last PPS: the die sensor also warms with CPU
+ * load while the crystal does not, and outside the temperatures seen since boot the
+ * quadratic is extrapolated (then the whole predicted change counts as uncertain).
+ */
 static double sigma_ppb(void)
 {
-	if (!(loaded || neff >= TRAINED_N) || resid2 < 0.0) {
-		return SIGMA_UNTRAINED_PPB;
+	double s, shift = 0.0;
+
+	K_SPINLOCK(&lock) {
+		if (!(loaded || neff >= TRAINED_N) || resid2 < 0.0) {
+			s = SIGMA_UNTRAINED_PPB;
+			K_SPINLOCK_BREAK;
+		}
+		s = MAX(2.0 * sqrt(resid2), SIGMA_MIN_PPB);
+		if (!isnan(temp_c) && !isnan(t_lock)) {
+			bool inside = !isnan(t_lo) && temp_c >= t_lo && temp_c <= t_hi;
+
+			shift = fabs(predict_at(temp_c) - predict_at(t_lock)) * (inside ? 0.5 : 1.0);
+		}
 	}
-	return MAX(2.0 * sqrt(resid2), SIGMA_MIN_PPB);
+	return s + shift;
 }
 
 int64_t holdover_err_ns(int64_t age_ms)
@@ -261,8 +295,16 @@ static void tempco_main(void)
 		if (sensor_sample_fetch(dts) == 0 &&
 		    sensor_channel_get(dts, SENSOR_CHAN_DIE_TEMP, &v) == 0) {
 			double t = sensor_value_to_double(&v);
+			struct servo_state sv;
 
-			temp_c = isnan(temp_c) ? (float)t : (float)(0.9 * (double)temp_c + 0.1 * t);
+			servo_get(&sv);
+			K_SPINLOCK(&lock) {
+				temp_c = isnan(temp_c) ? (float)t :
+					 (float)(0.9 * (double)temp_c + 0.1 * t);
+				if (sv.last_pps_ms != 0 && k_uptime_get() - sv.last_pps_ms < 2000) {
+					t_lock = temp_c;
+				}
+			}
 			tsum += t;
 			tn++;
 		}

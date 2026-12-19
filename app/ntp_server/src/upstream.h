@@ -14,6 +14,7 @@ struct fallback_state {
 	int64_t offset_ns;      /* combined upstream offset (upstream - ours) */
 	int64_t updated_ms;     /* k_uptime_get() of the last combined estimate */
 	uint32_t disp_us;       /* root dispersion to announce while active */
+	uint32_t delay_us;      /* root delay to announce while active */
 	uint8_t leap;           /* 0 none, 1 insert, 2 delete (upstream majority) */
 	int64_t bias_ns;        /* learnt upstream offset while GPS is good (path asymmetry) */
 	bool have_bias;
@@ -32,6 +33,7 @@ struct up_info {
 };
 
 int upstream_get(struct up_info *o, int max);
+int64_t upstream_last_reply_ms(void); /* k_uptime_get() of the last good reply, 0 never */
 void upstream_start(void);
 
 #endif /* UPSTREAM_H_ */

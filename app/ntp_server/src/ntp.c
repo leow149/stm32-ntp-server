@@ -8,9 +8,9 @@
  * the NTP thread before sendto() was 100-300 us early and jittery: the stack's code runs
  * cold from flash when requests are seconds apart.
  *
- * Interleaved mode (RFC 9769, chrony "xleave"): every response's (receive, HW transmit)
- * timestamp pair is saved; a request whose origin matches a saved receive timestamp of the
- * same client gets that earlier response's exact HW transmit timestamp.
+ * Interleaved mode (RFC 9769, chrony "xleave"): the (receive, HW transmit) timestamp pair
+ * of the last response to each client is kept in its client slot; a request whose origin
+ * matches that receive timestamp gets the earlier response's exact HW transmit timestamp.
  */
 #include <zephyr/kernel.h>
 #include <zephyr/net/socket.h>
@@ -24,6 +24,7 @@
 #include "reference.h"
 #include "timebase.h"
 #include "health.h"
+#include "upstream.h"
 
 #define NTP_PORT          123
 #define NTP_LEN           48
@@ -32,6 +33,7 @@
 #define SW_TX_CORR_NS 150000   /* typical stack latency, only if the driver hook did not run */
 #define RATE_BURST    32       /* per-client rate limit: burst, then ... */
 #define RATE_PER_S    2        /* ... requests per second sustained */
+#define NET_DEAD_MS   (15 * 60 * 1000) /* no request and no upstream reply: network is stuck */
 
 static int32_t tx_corr_ns;     /* driver hook to MAC TX timestamp, converges from HW stamps */
 
@@ -52,23 +54,21 @@ struct ntp_stats {
 };
 static struct ntp_stats st;
 
-/* interleaved mode: saved (receive, HW transmit) pairs, newest at xl_head - 1 */
-#define XL_SLOTS 256
-struct xl_ent {
-	uint64_t rx;     /* our receive timestamp of the request (NTP format), 0 = free/used */
-	uint64_t tx;     /* HW transmit timestamp of the response, 0 = not (yet) known */
-	uint32_t peer;   /* client address hash */
-	uint32_t gen;    /* timebase_steps() when saved: entries from before a step are void */
-};
-static struct xl_ent xl[XL_SLOTS];
-static uint32_t xl_head;
-static K_MUTEX_DEFINE(lock);     /* xl[] and clients[] (threads only) */
+static K_MUTEX_DEFINE(lock);     /* clients[] (threads only) */
 static struct k_spinlock stlock; /* residual statistics */
-/* basic-mode reply waiting for its transmit timestamp in the driver hook, keyed by its
- * receive timestamp; patched_key is the last reply the hook stamped
+/*
+ * Basic-mode replies waiting for their transmit timestamp in the driver hook, keyed by their
+ * receive timestamp (several can be pending while one waits for ARP/ND), and the last
+ * replies the hook stamped with the value it wrote.
  */
+#define LATE_SLOTS 4
 static struct k_spinlock late_lock;
-static uint64_t late_key, patched_key, patched_tx; /* patched_tx: the value the hook wrote */
+static uint64_t late_key[LATE_SLOTS];
+static uint32_t late_next;
+static struct {
+	uint64_t key, tx;
+} patched[LATE_SLOTS];
+static uint32_t patched_next;
 
 #define NCLIENT 32
 struct client {
@@ -77,27 +77,12 @@ struct client {
 	uint32_t req, xl;
 	int64_t last_ms;
 	int32_t tokens_ms;  /* rate limit bucket, in ms of credit (1000 per request) */
+	/* interleaved mode: the last response to this client */
+	uint64_t xl_rx;     /* our receive timestamp of its request (NTP format), 0 = none/used */
+	uint64_t xl_tx;     /* HW transmit timestamp of that response, 0 = not (yet) known */
+	uint32_t xl_gen;    /* timebase_steps() then: void after a clock step */
 };
 static struct client clients[NCLIENT];
-
-static uint32_t peer_hash(const struct net_sockaddr *sa)
-{
-	const uint8_t *p;
-	size_t n;
-	uint32_t h = 2166136261U;
-
-	if (sa->sa_family == NET_AF_INET6) {
-		p = (const uint8_t *)&((const struct net_sockaddr_in6 *)sa)->sin6_addr;
-		n = 16;
-	} else {
-		p = (const uint8_t *)&((const struct net_sockaddr_in *)sa)->sin_addr;
-		n = 4;
-	}
-	for (size_t i = 0; i < n; i++) {
-		h = (h ^ p[i]) * 16777619U;
-	}
-	return h;
-}
 
 /* Account a request; returns its client slot, or -1 if the client exceeds the rate limit. */
 static int client_note(const struct net_sockaddr *sa)
@@ -213,11 +198,9 @@ static void tx_timestamp_cb(struct net_pkt *pkt)
 		bool stamped;
 
 		k_mutex_lock(&lock, K_FOREVER);
-		for (uint32_t i = 1; i <= XL_SLOTS; i++) {
-			struct xl_ent *e = &xl[(xl_head - i) % XL_SLOTS];
-
-			if (e->rx == key && e->tx == 0U) {
-				e->tx = hw_ntp;
+		for (int i = 0; i < NCLIENT; i++) {
+			if (clients[i].xl_rx == key && clients[i].xl_tx == 0U) {
+				clients[i].xl_tx = hw_ntp;
 				break;
 			}
 		}
@@ -231,9 +214,16 @@ static void tx_timestamp_cb(struct net_pkt *pkt)
 		/* the net_pkt still holds the early estimate: the hook changed only the copy in
 		 * the DMA buffer, so compare with the value it wrote
 		 */
+		stamped = false;
 		K_SPINLOCK(&late_lock) {
-			stamped = key == patched_key;
-			tx_written = patched_tx;
+			for (int i = 0; i < LATE_SLOTS; i++) {
+				if (patched[i].key == key) {
+					stamped = true;
+					tx_written = patched[i].tx;
+					patched[i].key = 0U;
+					break;
+				}
+			}
 		}
 		if (!stamped) {
 			return;
@@ -290,9 +280,12 @@ void eth_stm32_tx_frame_hook(const struct device *dev, uint8_t *f, size_t len)
 	n = &f[udp + 8U];
 	key = sys_get_be64(&n[32]);
 	K_SPINLOCK(&late_lock) {
-		if (late_key != 0U && late_key == key) {
-			match = true;
-			late_key = 0U;
+		for (int i = 0; i < LATE_SLOTS; i++) {
+			if (late_key[i] != 0U && late_key[i] == key) {
+				match = true;
+				late_key[i] = 0U;
+				break;
+			}
 		}
 	}
 	if (!match) {
@@ -322,8 +315,9 @@ void eth_stm32_tx_frame_hook(const struct device *dev, uint8_t *f, size_t len)
 		sys_put_be64(tx, &n[40]);
 	}
 	K_SPINLOCK(&late_lock) {
-		patched_key = key;
-		patched_tx = tx;
+		patched[patched_next % LATE_SLOTS].key = key;
+		patched[patched_next % LATE_SLOTS].tx = tx;
+		patched_next++;
 	}
 	st.late_ts++;
 }
@@ -341,7 +335,6 @@ static void handle(int sock)
 	};
 	struct net_cmsghdr *cm;
 	uint64_t rx_ntp = 0, req_org, req_rx, req_tx, prev_tx = 0;
-	uint32_t ph;
 	bool il = false;
 	struct ref_info ref;
 	ssize_t n;
@@ -386,33 +379,27 @@ static void handle(int sock)
 	req_org = sys_get_be64(&req[24]);
 	req_rx = sys_get_be64(&req[32]);
 	req_tx = sys_get_be64(&req[40]);
-	ph = peer_hash((struct net_sockaddr *)&peer);
 	{
 		uint32_t gen = timebase_steps();
+		struct client *c = &clients[ci];
 
 		k_mutex_lock(&lock, K_FOREVER);
-		/* RFC 9769: interleaved if origin matches a saved receive timestamp */
-		if (req_org != 0U && req_rx != req_tx) {
-			for (uint32_t i = 1; i <= XL_SLOTS; i++) {
-				struct xl_ent *e = &xl[(xl_head - i) % XL_SLOTS];
-
-				if (e->rx == req_org && e->peer == ph) {
-					if (e->tx != 0U && e->gen == gen) {
-						prev_tx = e->tx;
-						il = true;
-					} else {
-						st.xleave_nots++;
-					}
-					e->rx = 0U; /* never used twice */
-					break;
-				}
+		/* RFC 9769: interleaved if the origin is the receive timestamp of our last
+		 * response to this client
+		 */
+		if (req_org != 0U && req_rx != req_tx && c->xl_rx == req_org) {
+			if (c->xl_tx != 0U && c->xl_gen == gen) {
+				prev_tx = c->xl_tx;
+				il = true;
+				c->xl++;
+			} else {
+				st.xleave_nots++;
 			}
 		}
-		/* save this response's receive timestamp; HW TX filled in by tx_timestamp_cb */
-		xl[xl_head % XL_SLOTS] = (struct xl_ent){.rx = rx_ntp, .tx = 0U, .peer = ph,
-							  .gen = gen};
-		xl_head++;
-		clients[ci].xl += il ? 1U : 0U;
+		/* this response; its HW TX timestamp is filled in by tx_timestamp_cb */
+		c->xl_rx = rx_ntp;
+		c->xl_tx = 0U;
+		c->xl_gen = gen;
 		k_mutex_unlock(&lock);
 	}
 	memset(rsp, 0, sizeof(rsp));
@@ -420,7 +407,8 @@ static void handle(int sock)
 	rsp[1] = ref.stratum;
 	rsp[2] = req[2];                      /* poll */
 	rsp[3] = (uint8_t)PRECISION_LOG2;
-	/* root delay 0; root dispersion in 16.16 seconds */
+	/* root delay and root dispersion in 16.16 seconds */
+	sys_put_be32((uint32_t)(((uint64_t)ref.delay_us << 16) / 1000000U), &rsp[4]);
 	sys_put_be32((uint32_t)(((uint64_t)ref.disp_us << 16) / 1000000U + 1U), &rsp[8]);
 	memcpy(&rsp[12], &ref.refid, 4);
 	sys_put_be64(ref.ref_ntp, &rsp[16]);
@@ -436,7 +424,7 @@ static void handle(int sock)
 		sys_put_be64(req_tx, &rsp[24]);
 		sys_put_be64(tx == rx_ntp ? tx + 1U : tx, &rsp[40]);
 		K_SPINLOCK(&late_lock) {
-			late_key = rx_ntp;
+			late_key[late_next++ % LATE_SLOTS] = rx_ntp;
 		}
 	}
 	if (zsock_sendto(sock, rsp, sizeof(rsp), 0, (struct net_sockaddr *)&peer,
@@ -499,8 +487,33 @@ static void ntp_main(void)
 	}
 	printk("ntp: listening on UDP %d (%d sockets)\n", NTP_PORT, nfds);
 
+	int64_t last_rx_ms = k_uptime_get();
+	uint32_t last_rx = 0U;
+	bool dead_logged = false;
+
 	while (true) {
-		health_beat(HB_NTP);
+		int64_t now = k_uptime_get();
+
+		/*
+		 * Watchdog: this thread loops even when nothing arrives, so beat only while the
+		 * network shows signs of life (a request, or an upstream reply). The Ethernet
+		 * driver cannot recover from a DMA error and the stack can run out of buffers;
+		 * a reset is the only way out then. Clients poll every 16-1024 s and upstream
+		 * every 64 s, so 15 min of silence means it is stuck (or the cable is out: a
+		 * reboot every 15 min does no harm then).
+		 */
+		if (st.rx != last_rx) {
+			last_rx = st.rx;
+			last_rx_ms = now;
+		}
+		if (now - last_rx_ms < NET_DEAD_MS || now - upstream_last_reply_ms() < NET_DEAD_MS) {
+			health_beat(HB_NTP);
+			dead_logged = false;
+		} else if (!dead_logged) {
+			printk("ntp: no request and no upstream reply for %d min: network stuck, "
+			       "letting the watchdog reset\n", NET_DEAD_MS / 60000);
+			dead_logged = true;
+		}
 		if (zsock_poll(fds, nfds, 1000) > 0) {
 			for (int i = 0; i < nfds; i++) {
 				if ((fds[i].revents & ZSOCK_POLLIN) != 0) {

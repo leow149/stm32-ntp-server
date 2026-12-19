@@ -11,6 +11,7 @@ struct ref_info {
 	uint8_t li;
 	uint32_t refid;    /* network order */
 	uint32_t disp_us;
+	uint32_t delay_us; /* root delay */
 	uint64_t ref_ntp;  /* reference timestamp (NTP format), 0 while unsynchronised */
 };
 

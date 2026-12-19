@@ -115,6 +115,46 @@ static void send_gnss_metrics(struct wbuf *w)
 	wpr(w, "ntpnucleo_pps_qerr_missing_total %u\n", web_snap.sv.qerr_missing);
 }
 
+/* unused stack per thread (stacks are pre-filled, CONFIG_INIT_STACKS): the low-water mark */
+static struct {
+	const char *name;
+	size_t unused, size;
+} stk[40];
+static int nstk;
+
+static void stack_cb(const struct k_thread *t, void *user)
+{
+	size_t unused;
+
+	ARG_UNUSED(user);
+	if (nstk < (int)ARRAY_SIZE(stk) &&
+	    k_thread_stack_space_get(t, &unused) == 0) {
+		const char *n = k_thread_name_get((k_tid_t)t);
+
+		stk[nstk].name = (n != NULL && n[0] != '\0') ? n : "unnamed";
+		stk[nstk].unused = unused;
+		stk[nstk].size = t->stack_info.size;
+		nstk++;
+	}
+}
+
+static void send_stack_metrics(struct wbuf *w)
+{
+	nstk = 0;
+	/* unlocked: scanning the stacks takes a while; threads here are never deleted */
+	k_thread_foreach_unlocked(stack_cb, NULL);
+	mh(w, "thread_stack_unused_bytes", "gauge", "Stack never used since boot, per thread");
+	for (int i = 0; i < nstk; i++) {
+		wpr(w, "ntpnucleo_thread_stack_unused_bytes{thread=\"%s\"} %u\n", stk[i].name,
+		    (unsigned int)stk[i].unused);
+	}
+	mh(w, "thread_stack_size_bytes", "gauge", "Stack size per thread");
+	for (int i = 0; i < nstk; i++) {
+		wpr(w, "ntpnucleo_thread_stack_size_bytes{thread=\"%s\"} %u\n", stk[i].name,
+		    (unsigned int)stk[i].size);
+	}
+}
+
 void send_metrics(struct wbuf *w)
 {
 	struct snap *s = &web_snap;
@@ -125,6 +165,7 @@ void send_metrics(struct wbuf *w)
 	    KERNEL_VERSION_STRING, __DATE__, __TIME__, fwupdate_image());
 	mh(w, "uptime_seconds", "gauge", "Seconds since boot");
 	wpr(w, "ntpnucleo_uptime_seconds %lld\n", s->uptime_s);
+	send_stack_metrics(w);
 	mh(w, "reset_cause", "gauge", "hwinfo reset cause bits of the last reset");
 	wpr(w, "ntpnucleo_reset_cause %u\n", health_reset_cause());
 

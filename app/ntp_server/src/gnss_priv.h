@@ -14,6 +14,11 @@
 #define K_MSGOUT_SEC_SIG  0x20910635U
 #define K_MSGOUT_TIM_SVIN 0x20910098U
 #define K_MSGOUT_NAV_TIMELS 0x20910061U
+/* NMEA sentences on by default that nothing here parses (only RMC and GGA are used) */
+#define K_MSGOUT_NMEA_GSV 0x209100c5U
+#define K_MSGOUT_NMEA_GSA 0x209100c0U
+#define K_MSGOUT_NMEA_GLL 0x209100caU
+#define K_MSGOUT_NMEA_VTG 0x209100b1U
 #define K_TMODE_MODE      0x20030001U
 #define K_TMODE_POS_TYPE  0x20030002U
 #define K_TMODE_ECEF_X    0x40030003U

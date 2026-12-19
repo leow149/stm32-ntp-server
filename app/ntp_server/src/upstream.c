@@ -34,7 +34,11 @@ struct srv {
 	struct net_sockaddr_in addr;
 	bool have_addr;
 	int64_t off[NSAMP], dly[NSAMP];
+	uint32_t seq[NSAMP];    /* sample number, to use each sample for steering only once */
+	uint32_t nseq, used_seq;
+	uint32_t root_dly_us;   /* the server's own root delay */
 	uint8_t n, idx, stratum, li;
+	bool ok;                /* last query answered (for logging changes) */
 	int64_t last_ok_ms;
 };
 
@@ -58,11 +62,27 @@ static void fb_publish(void)
 static struct srv srvs[MAX_SRV];
 static int nsrv;
 static double fb_integ;
+static atomic_t last_reply_s;  /* uptime in s of the last good reply, 0 never */
+static int64_t fresh_off;      /* median over servers with a sample not yet steered on */
+static int fresh_cnt;
 
+int64_t upstream_last_reply_ms(void)
+{
+	return (int64_t)(uint32_t)atomic_get(&last_reply_s) * 1000;
+}
+
+static K_MUTEX_DEFINE(srv_lock); /* srvs[]/nsrv: written by the upstream thread */
+
+/* DNS takes seconds: resolve into a copy, swap it in under the lock */
 static void resolve_all(void)
 {
-	nsrv = 0;
-	for (size_t i = 0; i < ARRAY_SIZE(names) && nsrv < MAX_SRV; i++) {
+	static struct srv rs[MAX_SRV]; /* upstream thread only */
+	int rn = 0;
+
+	k_mutex_lock(&srv_lock, K_FOREVER);
+	memcpy(rs, srvs, sizeof(rs));
+	k_mutex_unlock(&srv_lock);
+	for (size_t i = 0; i < ARRAY_SIZE(names) && rn < MAX_SRV; i++) {
 		struct zsock_addrinfo hints = {.ai_family = NET_AF_INET,
 					       .ai_socktype = NET_SOCK_DGRAM};
 		struct zsock_addrinfo *res = NULL, *ai;
@@ -74,8 +94,8 @@ static void resolve_all(void)
 			printk("upstream: cannot resolve %s (%d, errno %d)\n", names[i], ret, errno);
 			continue;
 		}
-		for (ai = res; ai != NULL && take > 0 && nsrv < MAX_SRV; ai = ai->ai_next, take--) {
-			struct srv *s = &srvs[nsrv++];
+		for (ai = res; ai != NULL && take > 0 && rn < MAX_SRV; ai = ai->ai_next, take--) {
+			struct srv *s = &rs[rn++];
 			struct net_sockaddr_in *sin = (struct net_sockaddr_in *)ai->ai_addr;
 
 			if (!s->have_addr || s->addr.sin_addr.s_addr != sin->sin_addr.s_addr) {
@@ -87,6 +107,10 @@ static void resolve_all(void)
 		}
 		zsock_freeaddrinfo(res);
 	}
+	k_mutex_lock(&srv_lock, K_FOREVER);
+	memcpy(srvs, rs, sizeof(rs));
+	nsrv = rn;
+	k_mutex_unlock(&srv_lock);
 }
 
 /* One request/response exchange; returns 0 and fills offset/delay on success. */
@@ -140,13 +164,16 @@ static int query(int sock, struct srv *s)
 	t3 = timebase_ntp_to_ns(sys_get_be64(&rsp[40]));
 	s->off[s->idx] = ((t2 - t1) + (t3 - t4)) / 2;
 	s->dly[s->idx] = (t4 - t1) - (t3 - t2);
+	s->seq[s->idx] = ++s->nseq;
 	s->idx = (s->idx + 1U) % NSAMP;
 	if (s->n < NSAMP) {
 		s->n++;
 	}
 	s->stratum = rsp[1];
 	s->li = rsp[0] >> 6;
+	s->root_dly_us = (uint32_t)(((uint64_t)sys_get_be32(&rsp[4]) * 1000000U) >> 16);
 	s->last_ok_ms = k_uptime_get();
+	atomic_set(&last_reply_s, (atomic_val_t)MAX(s->last_ok_ms / 1000, 1));
 	return 0;
 }
 
@@ -162,6 +189,7 @@ int upstream_get(struct up_info *o, int max)
 {
 	int n = 0;
 
+	k_mutex_lock(&srv_lock, K_FOREVER);
 	for (int i = 0; i < nsrv && n < max; i++, n++) {
 		struct srv *s = &srvs[i];
 		int b = 0;
@@ -184,17 +212,25 @@ int upstream_get(struct up_info *o, int max)
 		o[n].dly_ns = s->n ? s->dly[b] : 0;
 		o[n].age_s = s->last_ok_ms ? (int32_t)((k_uptime_get() - s->last_ok_ms) / 1000) : -1;
 	}
+	k_mutex_unlock(&srv_lock);
 	return n;
+}
+
+static int64_t median(int64_t *v, int cnt)
+{
+	qsort(v, cnt, sizeof(v[0]), cmp64);
+	return (cnt % 2) ? v[cnt / 2] : (v[cnt / 2 - 1] + v[cnt / 2]) / 2;
 }
 
 static void combine(void)
 {
-	int64_t offs[MAX_SRV];
+	int64_t offs[MAX_SRV], fresh[MAX_SRV];
 	uint8_t best_st = 16U;
 	int64_t best_dly = INT64_MAX;
-	uint32_t refid = 0U;
+	uint32_t refid = 0U, best_root_us = 0U;
 	int cnt = 0, ins = 0, del = 0;
 
+	fresh_cnt = 0;
 	for (int i = 0; i < nsrv; i++) {
 		struct srv *s = &srvs[i];
 		int b = 0;
@@ -208,9 +244,17 @@ static void combine(void)
 			}
 		}
 		offs[cnt++] = s->off[b];
+		/* steering uses each sample once (RFC 5905 clock filter): a best sample that was
+		 * already used was measured before the last correction and would act twice
+		 */
+		if (s->seq[b] > s->used_seq) {
+			fresh[fresh_cnt++] = s->off[b];
+			s->used_seq = s->seq[b];
+		}
 		if (s->stratum < best_st || (s->stratum == best_st && s->dly[b] < best_dly)) {
 			best_st = s->stratum;
 			best_dly = s->dly[b];
+			best_root_us = s->root_dly_us;
 			refid = s->addr.sin_addr.s_addr;
 		}
 		ins += (s->li == 1U);
@@ -220,12 +264,13 @@ static void combine(void)
 	if (cnt == 0) {
 		return;
 	}
-	qsort(offs, cnt, sizeof(offs[0]), cmp64);
-	fb.offset_ns = (cnt % 2) ? offs[cnt / 2] : (offs[cnt / 2 - 1] + offs[cnt / 2]) / 2;
+	fresh_off = fresh_cnt > 0 ? median(fresh, fresh_cnt) : 0;
+	fb.offset_ns = median(offs, cnt);
 	fb.stratum = (uint8_t)MIN(best_st + 1U, 15U);
 	fb.refid = refid;
 	fb.disp_us = (uint32_t)MIN((llabs(offs[cnt - 1] - offs[0]) / 2 + best_dly / 2) / 1000 + 100,
 				   UINT32_MAX);
+	fb.delay_us = (uint32_t)MIN((uint64_t)best_root_us + (uint64_t)best_dly / 1000U, UINT32_MAX);
 	fb.updated_ms = k_uptime_get();
 	/* learn the upstream offset against GPS (mostly DSL path asymmetry, ~6 h average),
 	 * so that the fallback steers to GPS time rather than to the biased NTP time
@@ -253,7 +298,8 @@ static void steer(void)
 	servo_get(&sv);
 	bool pps_lost = (sv.last_pps_ms == 0) ||
 			(k_uptime_get() - sv.last_pps_ms > PPS_LOST_MS);
-	int64_t off = fb.offset_ns - (fb.have_bias ? fb.bias_ns : 0);
+	int64_t bias = fb.have_bias ? fb.bias_ns : 0;
+	int64_t off = fb.offset_ns - bias;
 	double rate;
 
 	/* fallback only after the temperature-compensated holdover has run out */
@@ -271,11 +317,21 @@ static void steer(void)
 		timebase_step(off);
 		fb_stepped = true;
 		printk("upstream: STEP %+lld ns from NTP\n", (long long)off);
+		k_mutex_lock(&srv_lock, K_FOREVER);
 		for (int i = 0; i < nsrv; i++) {
 			srvs[i].n = 0U; /* old samples refer to the old clock */
 		}
+		k_mutex_unlock(&srv_lock);
 		return;
 	}
+	if (fresh_cnt == 0) {
+		/* no new measurement since the last correction: hold the frequency, without
+		 * the proportional term that was based on the old offset
+		 */
+		timebase_set_rate(fb_integ);
+		return;
+	}
+	off = fresh_off - bias;
 	fb_integ += KI_F * (double)off;
 	rate = fb_integ + KP_F * (double)off;
 	timebase_set_rate(rate);
@@ -297,27 +353,39 @@ static void upstream_main(void)
 
 	while (true) {
 		if (polls % RESOLVE_EVERY == 0U || nsrv == 0) {
-			resolve_all();
+				resolve_all();
 		}
+		/* /log: full detail hourly, while the fallback steers, and on changes, so the
+		 * ring keeps hours of context instead of minutes
+		 */
+		bool verbose = (polls % 56U == 0U) || fb.active;
+
 		polls++;
 		for (int i = 0; i < nsrv; i++) {
 			health_beat(HB_UPSTREAM);
-			int r = query(sock, &srvs[i]);
+			struct srv tmp = srvs[i];
+			int r = query(sock, &tmp); /* network wait outside the lock */
 			struct srv *s = &srvs[i];
 
+			k_mutex_lock(&srv_lock, K_FOREVER);
+			*s = tmp;
+			k_mutex_unlock(&srv_lock);
 			net_addr_ntop(NET_AF_INET, &s->addr.sin_addr, ip, sizeof(ip));
-			if (r == 0) {
+			if (r == 0 && (verbose || !s->ok)) {
 				int k = (s->idx + NSAMP - 1U) % NSAMP;
 
 				printk("upstream: %-16s %-15s st %u off %+8lld us dly %5lld us li %u\n",
 				       s->name, ip, s->stratum, (long long)(s->off[k] / 1000),
 				       (long long)(s->dly[k] / 1000), s->li);
-			} else {
+			} else if (r != 0 && (verbose || s->ok)) {
 				printk("upstream: %-16s %-15s no reply (%d)\n", s->name, ip, r);
 			}
+			s->ok = r == 0;
 		}
+		k_mutex_lock(&srv_lock, K_FOREVER);
 		combine();
-		if (fb.nservers > 0U) {
+		k_mutex_unlock(&srv_lock);
+		if (fb.nservers > 0U && (verbose || fb.active)) {
 			printk("upstream: %u servers, median offset %+lld us (NTP - local), "
 			       "stratum %u if used, leap %u, fallback %s\n", fb.nservers,
 			       (long long)(fb.offset_ns / 1000), fb.stratum, fb.leap,

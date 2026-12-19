@@ -131,6 +131,11 @@ void send_history(struct wbuf *w)
 	int64_t t0 = now - SEC_HIST + 1, last;
 	uint32_t m_now = (uint32_t)(now / 60), m0 = m_now - MIN_HIST + 1U;
 
+	if (now == 0) { /* clock not set yet: nothing recorded (and t0 would index below 0) */
+		wpr(w, "{\"t0\":0,\"err\":[],\"m0\":0,\"min\":[]}");
+		return;
+	}
+
 	/* last hour of 1 s errors, null for gaps */
 	wpr(w, "{\"t0\":%lld,\"err\":[", t0);
 	for (int64_t b = t0; b <= now; b += BLK) {

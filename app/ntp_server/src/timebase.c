@@ -6,7 +6,7 @@
 #include "timebase.h"
 
 static const struct device *const ptp = DEVICE_DT_GET(DT_NODELABEL(ptp_clock));
-static volatile double cur_rate_ppb;   /* last rate written to the PTP addend */
+static double cur_rate_ppb;   /* last rate written to the PTP addend */
 static atomic_t steps;                  /* clock steps, see timebase_steps() */
 
 bool timebase_ready(void)
@@ -31,23 +31,39 @@ void timebase_adjust(int ns)
 	ptp_clock_adjust(ptp, ns);
 }
 
+static struct k_spinlock rate_lock; /* a double store is two words: no torn reads */
+
 int timebase_set_rate(double ppb)
 {
-	cur_rate_ppb = ppb;
+	K_SPINLOCK(&rate_lock) {
+		cur_rate_ppb = ppb;
+	}
 	return ptp_clock_rate_adjust(ptp, 1.0 + ppb * 1e-9);
 }
 
 double timebase_rate_ppb(void)
 {
-	return cur_rate_ppb;
+	double r;
+
+	K_SPINLOCK(&rate_lock) {
+		r = cur_rate_ppb;
+	}
+	return r;
 }
 
 void timebase_step(int64_t delta_ns)
 {
 	atomic_inc(&steps);
-	if (delta_ns > -(int64_t)NSEC_PER_SEC && delta_ns < (int64_t)NSEC_PER_SEC) {
-		/* hardware add/subtract: exact, no read-modify-write window */
-		ptp_clock_adjust(ptp, (int)delta_ns);
+	if (delta_ns > -4 * (int64_t)NSEC_PER_SEC && delta_ns < 4 * (int64_t)NSEC_PER_SEC) {
+		/* hardware add/subtract: exact, no read-modify-write window. The driver takes
+		 * less than 1 s per call, so a leap second is two steps
+		 */
+		while (delta_ns != 0) {
+			int64_t d = CLAMP(delta_ns, -(int64_t)NSEC_PER_SEC + 1, (int64_t)NSEC_PER_SEC - 1);
+
+			ptp_clock_adjust(ptp, (int)d);
+			delta_ns -= d;
+		}
 		return;
 	}
 	/* read, add, write with interrupts off: the window is a few register accesses */

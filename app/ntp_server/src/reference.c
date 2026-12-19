@@ -53,6 +53,7 @@ void ntp_select_ref(struct ref_info *r)
 		r->stratum = fbs.stratum;
 		r->refid = fbs.refid;
 		r->disp_us = fbs.disp_us;
+		r->delay_us = fbs.delay_us;
 		r->ref_ntp = timebase_ntp_from_ns(timebase_now_ns() -
 						  (now - fbs.updated_ms) * NSEC_PER_MSEC);
 		return;

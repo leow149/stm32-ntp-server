@@ -3,15 +3,17 @@
 #include <zephyr/sys/reboot.h>
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/net/net_if.h>
+#include <zephyr/net/socket.h>
 #include <zephyr/dfu/mcuboot.h>
 
 #include "fwupdate.h"
+#include "ntp.h"
 
 /*
  * MCUboot direct-XIP with revert: a new image boots in test mode and must confirm itself,
  * else the next reset goes back to the previous image. Confirm once it has run for 2 min with
- * all threads alive and an IPv4 address (so it can be updated again); if that does not happen
- * within 10 min, reboot to revert.
+ * all threads alive, an IPv4 address, NTP replies sent and the SMP port open (so it can be
+ * updated again); if that does not happen within 10 min, reboot to revert.
  */
 static char fw_image[40] = "unknown";
 
@@ -39,6 +41,33 @@ void fwupdate_init(void)
 	}
 }
 
+#define SMP_PORT 1337
+
+/* SMP listens if its UDP port is taken: a test bind must fail with EADDRINUSE (the stack
+ * logs "Port 1337 is in use!" once for this)
+ */
+static bool smp_listening(void)
+{
+	struct net_sockaddr_in a = {.sin_family = NET_AF_INET, .sin_port = net_htons(SMP_PORT)};
+	int s = zsock_socket(NET_AF_INET, NET_SOCK_DGRAM, NET_IPPROTO_UDP);
+	bool used;
+
+	if (s < 0) {
+		return false;
+	}
+	used = zsock_bind(s, (struct net_sockaddr *)&a, sizeof(a)) < 0 && errno == EADDRINUSE;
+	zsock_close(s);
+	return used;
+}
+
+static bool serving(void)
+{
+	struct ntp_counters c;
+
+	ntp_get_counters(&c);
+	return c.tx > 0U && smp_listening();
+}
+
 void fwupdate_tick(bool healthy)
 {
 	static bool done;
@@ -52,7 +81,7 @@ void fwupdate_tick(bool healthy)
 		return;
 	}
 	if (healthy && k_uptime_get() > CONFIRM_AFTER_MS &&
-	    net_if_ipv4_get_global_addr(iface, NET_ADDR_PREFERRED) != NULL) {
+	    net_if_ipv4_get_global_addr(iface, NET_ADDR_PREFERRED) != NULL && serving()) {
 		int ret = boot_write_img_confirmed();
 
 		printk("mcuboot: new image confirmed (%d)\n", ret);

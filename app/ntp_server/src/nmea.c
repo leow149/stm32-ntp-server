@@ -7,7 +7,8 @@
 #include "nmea.h"
 
 static K_SEM_DEFINE(rmc_sem, 0, 1);
-static volatile int64_t rmc_epoch; /* UTC seconds of the latest valid RMC */
+static int64_t rmc_epoch; /* UTC seconds of the latest valid RMC */
+static struct k_spinlock rmc_lock; /* 64 bits: two words, no torn reads */
 static volatile int gps_fix, gps_sats;
 static uint32_t nmea_lines, nmea_bad;
 
@@ -78,7 +79,11 @@ void nmea_parse(const char *s)
 		tm.tm_mday = dd(d);
 		tm.tm_mon = dd(d + 2) - 1;
 		tm.tm_year = dd(d + 4) + 100;
-		rmc_epoch = timeutil_timegm64(&tm);
+		int64_t e = timeutil_timegm64(&tm);
+
+		K_SPINLOCK(&rmc_lock) {
+			rmc_epoch = e;
+		}
 		k_sem_give(&rmc_sem);
 	} else if (strncmp(s + 3, "GGA", 3) == 0) {
 		gps_fix = atoi(field(s, 6));
@@ -98,7 +103,12 @@ int nmea_sats(void)
 
 int64_t nmea_rmc_epoch(void)
 {
-	return rmc_epoch;
+	int64_t e;
+
+	K_SPINLOCK(&rmc_lock) {
+		e = rmc_epoch;
+	}
+	return e;
 }
 
 void nmea_rmc_flush(void)

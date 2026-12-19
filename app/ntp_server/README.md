@@ -128,7 +128,7 @@ is reset before that, MCUboot boots the previous image again (tested). Each buil
   seconds as outliers instead of stepping (a step/phase jump needs 3 consistent seconds).
 - Fallback if the network path is broken: SWD (`pyocd flash ... build/mcuboot/zephyr/zephyr.hex` and
   `build/ntp_server/zephyr/zephyr.signed.confirmed.hex`).
-- `/log`: copy of the console in an 8 KiB RAM ring that survives soft resets (watchdog, fatal
+- `/log`: copy of the console in a 32 KiB DTCM ring that survives soft resets (watchdog, fatal
   error), so the text before a crash is readable after it. Minimal logging (errors) is on, so fault
   dumps land there too.
 
@@ -178,3 +178,33 @@ The prediction error is tracked on data the model has not seen.
   less useful stack traces, and a weak function can in principle be replaced by its default
   under LTO; the app's driver hook is checked live by the `late` counter in the NTP statistics
   (`/log`, status.json) which must follow `tx`.
+
+## Second review fixes (2026-12-19)
+
+- NTP fallback steers on each upstream sample only once (RFC 5905 clock-filter rule); with no new
+  sample the rate holds at the integrator. Before, the min-delay sample of the last 8 polls was
+  re-applied for up to 8 polls.
+- Watchdog covers the network: the NTP heartbeat stops after 15 min without any request and
+  without any upstream reply (the STM32 Ethernet driver cannot recover from DMA errors).
+- ARP table 2 -> 16 entries.
+- Up to 4 basic-mode replies can wait for their late TX timestamp (one could be held by ARP/ND).
+- Interleaved mode state per client slot (last receive/transmit pair) instead of a 256-entry
+  global ring with a linear scan: O(1), 6 KB less RAM.
+- Hardware FPU on (`CONFIG_FPU`, `CONFIG_FPU_SHARING`); the temperature-model fit runs outside the
+  spinlock; timestamp thread stack 2048.
+- Self-confirm of a new image also needs NTP replies sent and the SMP port bound.
+- Root delay announced while on the NTP fallback (upstream root delay + path delay).
+- Holdover sigma adds half of the model's predicted frequency change since the last PPS (all of it
+  outside the temperatures seen since boot): die self-heating and extrapolation.
+- Temperature model saved every 4 h instead of hourly (fewer storage compactions).
+- `/log`: 32 KiB ring in DTCM; upstream details only hourly, on changes and while the fallback
+  steers.
+- `/history.json` before the clock is set: empty arrays (was an out-of-bounds read).
+- Clock steps under 4 s (leap seconds) use the hardware add/subtract in steps < 1 s.
+- Unused NMEA sentences (GSV, GSA, GLL, VTG) off: 21 -> ~2.5 lines/s.
+- Torn reads fixed (rate, RMC epoch, upstream table under a mutex, DNS resolves into a copy).
+- `/metrics`: `ntpnucleo_thread_stack_unused_bytes` / `_size_bytes` per thread.
+
+Not done: hardware TX timestamps for the upstream client's own requests (its ~100-300 us send
+bias is absorbed by the learnt upstream bias); smaller `NET_MAX_CONTEXTS` (it also sizes the TCP
+slab, but too few contexts broke HTTP before); per-client metric labels kept (32 at most).
