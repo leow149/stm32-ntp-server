@@ -233,6 +233,9 @@ void send_metrics(struct wbuf *w)
 	wpr(w, "ntpnucleo_ntp_tx_residual_over_1ms_total %u\n", s->nc.tx_res_big);
 	mh(w, "ntp_ratelimited_total", "counter", "Requests dropped by the per-client rate limit");
 	wpr(w, "ntpnucleo_ntp_ratelimited_total %u\n", s->nc.ratelimited);
+	mh(w, "ntp_no_dst_total", "counter",
+	   "IPv6 requests without pktinfo: reply source left to address selection");
+	wpr(w, "ntpnucleo_ntp_no_dst_total %u\n", s->nc.no_dst);
 	mh(w, "ntp_bad_total", "counter", "Ignored packets (not client mode or short)");
 	wpr(w, "ntpnucleo_ntp_bad_total %u\n", s->nc.bad);
 	mh(w, "ntp_unsync_responses_total", "counter", "Responses sent while unsynchronised");

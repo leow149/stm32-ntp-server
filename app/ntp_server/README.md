@@ -219,3 +219,14 @@ board answered stratum 2 with a 2004/2083 date; chrony on the router, a VM host 
 rejected it (no selectable sources), monitoring-host unaffected. Fixed: the search covers the `n`
 newest ring slots, the index resets with `n`, and after the clock was set from NTP once a further
 step over 1000 s is refused (fallback goes inactive, the server announces unsynchronised).
+
+## 2026-12-20: IPv6 replies from the wrong source address
+
+After the 7a70061 update the router's chrony showed `Reach 0` for `::c89` for 23 h. The board
+answered IPv6 requests from its SLAAC address instead of `::c89` (Zephyr source-address
+selection, once SLAAC had added a second ULA address). Connected sockets (chrony) and the
+router's Force-NTP NAT drop such replies; IPv4 and unconnected test clients were unaffected,
+and the check right after the update ran before SLAAC had added its address. Fix: the NTP
+socket sets `IPV6_RECVPKTINFO` (`CONFIG_NET_CONTEXT_RECV_PKTINFO`) and replies with
+`zsock_sendmsg` carrying that address as `IPV6_PKTINFO`; `no_dst` counts IPv6 requests
+without it. Check after updates: router capture shows replies from `::c89`.

@@ -132,10 +132,10 @@ void send_status(struct wbuf *w)
 	wpr(w, "\"ntp\":{\"rx\":%u,\"tx\":%u,\"bad\":%u,\"unsync\":%u,\"rx_hw\":%u,\"rx_sw\":%u,"
 	    "\"tx_hw\":%u,\"xleave\":%u,\"xleave_nots\":%u,\"tx_corr_ns\":%d,"
 	    "\"tx_res_rms_ns\":%.0f,\"tx_res_max_ns\":%d,\"late_ts\":%u,\"tx_res_big\":%u,"
-	    "\"ratelimited\":%u},",
+	    "\"ratelimited\":%u,\"no_dst\":%u},",
 	    s->nc.rx, s->nc.tx, s->nc.bad, s->nc.unsync, s->nc.rx_hw, s->nc.rx_sw, s->nc.tx_hw,
 	    s->nc.xleave, s->nc.xleave_nots, s->nc.tx_corr_ns, (double)s->nc.tx_res_rms_ns,
-	    s->nc.tx_res_max_ns, s->nc.late_ts, s->nc.tx_res_big, s->nc.ratelimited);
+	    s->nc.tx_res_max_ns, s->nc.late_ts, s->nc.tx_res_big, s->nc.ratelimited, s->nc.no_dst);
 	send_tempco_json(w);
 	wpr(w, "\"fallback\":{\"active\":%s,\"nservers\":%u,\"offset_ns\":%lld,\"stratum\":%u,"
 	    "\"age_s\":%lld,\"leap\":%u},",

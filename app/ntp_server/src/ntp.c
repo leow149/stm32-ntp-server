@@ -45,7 +45,7 @@ static struct net_if_timestamp_cb tx_ts_cb;
 
 struct ntp_stats {
 	uint32_t rx, tx, bad, rx_hw, rx_sw, tx_hw, unsync, xleave, xleave_nots;
-	uint32_t late_ts, tx_res_big, ratelimited;
+	uint32_t late_ts, tx_res_big, ratelimited, no_dst;
 	double tx_res_sum2;
 	uint32_t tx_res_n;
 	int32_t tx_res_max;
@@ -165,6 +165,7 @@ void ntp_get_counters(struct ntp_counters *c)
 	c->late_ts = st.late_ts;
 	c->tx_res_big = st.tx_res_big;
 	c->ratelimited = st.ratelimited;
+	c->no_dst = st.no_dst;
 	c->tx_corr_ns = tx_corr_ns;
 	c->tx_res_rms_ns = st.last_rms;
 	c->tx_res_max_ns = st.last_max;
@@ -326,7 +327,11 @@ static void handle(int sock)
 {
 	uint8_t req[NTP_LEN + 64], rsp[NTP_LEN];
 	struct net_sockaddr_storage peer;
-	uint8_t cbuf[NET_CMSG_SPACE(sizeof(struct net_ptp_time))];
+	uint8_t cbuf[NET_CMSG_SPACE(sizeof(struct net_ptp_time)) +
+		     NET_CMSG_SPACE(sizeof(struct net_in6_pktinfo))];
+	uint8_t sbuf[NET_CMSG_SPACE(sizeof(struct net_in6_pktinfo))];
+	bool have_dst6 = false;
+	struct net_in6_pktinfo dst6;
 	struct net_iovec iov = {.iov_base = req, .iov_len = sizeof(req)};
 	struct net_msghdr msg = {
 		.msg_name = &peer, .msg_namelen = sizeof(peer),
@@ -355,6 +360,11 @@ static void handle(int sock)
 				rx_ntp = timebase_ntp_from_sec_ns(ts.second, ts.nanosecond);
 				st.rx_hw++;
 			}
+		} else if (cm->cmsg_level == NET_IPPROTO_IPV6 &&
+			   cm->cmsg_type == ZSOCK_IPV6_PKTINFO &&
+			   cm->cmsg_len == NET_CMSG_LEN(sizeof(dst6))) {
+			memcpy(&dst6, NET_CMSG_DATA(cm), sizeof(dst6));
+			have_dst6 = true;
 		}
 	}
 	if (rx_ntp == 0U) {
@@ -427,8 +437,27 @@ static void handle(int sock)
 			late_key[late_next++ % LATE_SLOTS] = rx_ntp;
 		}
 	}
-	if (zsock_sendto(sock, rsp, sizeof(rsp), 0, (struct net_sockaddr *)&peer,
-			 msg.msg_namelen) == sizeof(rsp)) {
+	/* reply from the address the request went to: with several IPv6 addresses (SLAAC,
+	 * ::c89) source selection may pick another one, which connected clients and the
+	 * router's NAT reject
+	 */
+	iov.iov_base = rsp;
+	iov.iov_len = sizeof(rsp);
+	msg.msg_control = NULL;
+	msg.msg_controllen = 0;
+	if (have_dst6) {
+		memset(sbuf, 0, sizeof(sbuf));
+		msg.msg_control = sbuf;
+		msg.msg_controllen = sizeof(sbuf);
+		cm = NET_CMSG_FIRSTHDR(&msg);
+		cm->cmsg_level = NET_IPPROTO_IPV6;
+		cm->cmsg_type = ZSOCK_IPV6_PKTINFO;
+		cm->cmsg_len = NET_CMSG_LEN(sizeof(dst6));
+		memcpy(NET_CMSG_DATA(cm), &dst6, sizeof(dst6));
+	} else if (peer.ss_family == NET_AF_INET6) {
+		st.no_dst++;
+	}
+	if (zsock_sendmsg(sock, &msg, 0) == sizeof(rsp)) {
 		st.tx++;
 	}
 }
@@ -452,6 +481,10 @@ static int open_sock(int family)
 					     .sin6_port = net_htons(NTP_PORT)};
 
 		(void)zsock_setsockopt(s, NET_IPPROTO_IPV6, ZSOCK_IPV6_V6ONLY, &one, sizeof(one));
+		if (zsock_setsockopt(s, NET_IPPROTO_IPV6, ZSOCK_IPV6_RECVPKTINFO, &one,
+				     sizeof(one)) < 0) {
+			printk("ntp: IPV6_RECVPKTINFO failed %d\n", errno);
+		}
 		a.sin6_addr = net_in6addr_any;
 		ret = zsock_bind(s, (struct net_sockaddr *)&a, sizeof(a));
 	} else {

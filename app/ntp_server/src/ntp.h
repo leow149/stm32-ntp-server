@@ -12,6 +12,7 @@ struct ntp_counters {
 	uint32_t late_ts;       /* replies stamped in the Ethernet driver right before DMA */
 	uint32_t tx_res_big;    /* TX residuals over 1 ms (not in the RMS) */
 	uint32_t ratelimited;   /* requests dropped by the per-client rate limit */
+	uint32_t no_dst;        /* IPv6 requests without a destination address (pktinfo) */
 	int32_t tx_corr_ns;
 	float tx_res_rms_ns;    /* last 60 s window */
 	int32_t tx_res_max_ns;
