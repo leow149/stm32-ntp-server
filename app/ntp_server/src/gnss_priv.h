@@ -14,6 +14,7 @@
 #define K_MSGOUT_SEC_SIG  0x20910635U
 #define K_MSGOUT_TIM_SVIN 0x20910098U
 #define K_MSGOUT_NAV_TIMELS 0x20910061U
+#define K_MSGOUT_NAV_TIMEUTC 0x2091005cU
 /* NMEA sentences on by default that nothing here parses (only RMC and GGA are used) */
 #define K_MSGOUT_NMEA_GSV 0x209100c5U
 #define K_MSGOUT_NMEA_GSA 0x209100c0U

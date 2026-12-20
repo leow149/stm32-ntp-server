@@ -181,6 +181,19 @@ static struct {
 	bool valid_curr, valid_event;
 } ls;
 
+static void on_nav_timeutc(const uint8_t *p, uint16_t len)
+{
+	if (len < 20) {
+		return;
+	}
+	K_SPINLOCK(&gnss_lock) {
+		gnss_gi.nav_timeutc++;
+		gnss_gi.tacc_ns = sys_get_le32(p + 4);
+		gnss_gi.tacc_valid = (p[19] & 0x05U) == 0x05U; /* validTOW, validUTC */
+		gnss_gi.tacc_ms = k_uptime_get();
+	}
+}
+
 static void on_nav_timels(const uint8_t *p, uint16_t len)
 {
 	if (len < 24) {
@@ -354,6 +367,7 @@ static void ubx_dispatch(uint8_t cls, uint8_t id, const uint8_t *p, uint16_t len
 	}
 	switch ((cls << 8) | id) {
 	case 0x0126: on_nav_timels(p, len); break;
+	case 0x0121: on_nav_timeutc(p, len); break;
 	case 0x0D01: on_tim_tp(p, len); break;
 	case 0x0D04: on_tim_svin(p, len); break;
 	case 0x0135: on_nav_sat(p, len); break;

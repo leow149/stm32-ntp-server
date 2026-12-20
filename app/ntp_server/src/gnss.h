@@ -40,6 +40,10 @@ struct gnss_info {
 	bool svin_valid, svin_active;
 	float fixed_acc_m;
 	uint32_t fixed_dur_s;
+	uint32_t nav_timeutc;
+	uint32_t tacc_ns;          /* receiver's time accuracy estimate (NAV-TIMEUTC) */
+	bool tacc_valid;           /* validTOW and validUTC set */
+	int64_t tacc_ms;           /* uptime of the last NAV-TIMEUTC, 0 = never */
 };
 void gnss_get(struct gnss_info *out);
 void gnss_sky_get(uint8_t *cno, uint32_t *n);

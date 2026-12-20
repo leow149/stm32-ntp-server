@@ -421,9 +421,10 @@ function renderRx(g) {
     ["Signals", `${g.used} of ${(g.sv || []).length} tracked used · mean C/N0 ${g.cno_mean.toFixed(1)} dB-Hz, strongest ${g.cno_max} dB-Hz`],
     ["RF", g.rf ? `antenna ${ANT[g.rf.ant] || g.rf.ant} · noise ${g.rf.noise} · AGC ${g.rf.agc} / 8191 · CW suppression ${g.rf.cw} · jamming ${JAM[g.rf.jam]}` : "no MON-RF"],
     ["Security", g.sec ? `jamming ${SJAM[g.sec.jam]} · spoofing ${SSPF[g.sec.spf]}` : "no SEC-SIG"],
+    ["Receiver tAcc", g.tacc_ns >= 0 ? `${g.tacc_ns} ns (receiver's own estimate of its time accuracy, NAV-TIMEUTC)` : "no valid NAV-TIMEUTC"],
     ["PPS qErr", `last ${q.last_ns >= 0 ? "+" : ""}${q.last_ns.toFixed(2)} ns · ${q.applied} edges corrected, ${q.missing} without TIM-TP, ${q.tow_mismatch} mismatched` +
       (q.rms_used ? ` · last minute RMS ${q.rms_used.toFixed(1)} ns corrected vs ${Math.max(q.rms_plus, q.rms_minus).toFixed(1)} ns uncorrected` : "")],
-    ["UBX", `${rx.ubx} frames (${rx.ubx_bad} bad, ${rx.overrun} overruns) · TIM-TP ${rx.tim_tp}, NAV-SAT ${rx.nav_sat}, MON-RF ${rx.mon_rf}, SEC-SIG ${rx.sec_sig}, TIM-SVIN ${rx.tim_svin}, other ${rx.other} · config ${rx.acks} ACK, ${rx.naks} NAK`],
+    ["UBX", `${rx.ubx} frames (${rx.ubx_bad} bad, ${rx.overrun} overruns) · TIM-TP ${rx.tim_tp}, NAV-SAT ${rx.nav_sat}, MON-RF ${rx.mon_rf}, SEC-SIG ${rx.sec_sig}, TIM-SVIN ${rx.tim_svin}, NAV-TIMEUTC ${rx.nav_timeutc}, other ${rx.other} · config ${rx.acks} ACK, ${rx.naks} NAK`],
   ];
   $("rx").innerHTML = rows.map(r => `<tr><td style="width:180px;color:var(--text2)">${r[0]}</td><td>${r[1]}</td></tr>`).join("");
 }

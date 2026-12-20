@@ -16,10 +16,10 @@ static void send_gnss_json(struct wbuf *w)
 
 	wpr(w, "\"rx\":{\"ver\":\"%s\",\"fw\":\"%s\",\"cfg_ok\":%s,\"acks\":%u,\"naks\":%u,"
 	    "\"ubx\":%u,\"ubx_bad\":%u,\"overrun\":%u,\"tim_tp\":%u,\"nav_sat\":%u,"
-	    "\"mon_rf\":%u,\"sec_sig\":%u,\"tim_svin\":%u,\"other\":%u,\"last_other\":\"%04x\"},",
+	    "\"mon_rf\":%u,\"sec_sig\":%u,\"tim_svin\":%u,\"nav_timeutc\":%u,\"other\":%u,\"last_other\":\"%04x\"},",
 	    g->ver, g->fwver, g->tx_ok ? "true" : "false", g->acks, g->naks, g->ubx_frames,
 	    g->ubx_bad, g->rx_overrun, g->tim_tp, g->nav_sat, g->mon_rf, g->sec_sig, g->tim_svin,
-	    g->ubx_other, g->last_other);
+	    g->nav_timeutc, g->ubx_other, g->last_other);
 	wpr(w, "\"used\":%d,\"cno_mean\":%.1f,\"cno_max\":%d,\"sat_age_ms\":%lld,\"sv\":[",
 	    g->used, (double)g->cno_mean_used, g->cno_max,
 	    g->sat_ms ? k_uptime_get() - g->sat_ms : -1LL);
@@ -43,6 +43,12 @@ static void send_gnss_json(struct wbuf *w)
 	    g->tmode, g->svin_dur, (double)g->svin_acc_m, g->svin_obs,
 	    g->svin_valid ? "true" : "false", g->svin_active ? "true" : "false",
 	    (double)g->fixed_acc_m, g->fixed_dur_s, SVIN_MIN_DUR_S, SVIN_ACC_01MM / 1e4);
+	{
+		bool fresh = g->tacc_ms != 0 && k_uptime_get() - g->tacc_ms < 5000 && g->tacc_valid;
+
+		/* -1: no valid NAV-TIMEUTC in the last 5 s */
+		wpr(w, "\"tacc_ns\":%lld,", fresh ? (long long)g->tacc_ns : -1LL);
+	}
 	wpr(w, "\"qerr\":{\"last_ns\":%.3f,\"applied\":%u,\"missing\":%u,\"tow_mismatch\":%u,"
 	    "\"rms_used\":%.1f,\"rms_plus\":%.1f,\"rms_minus\":%.1f}",
 	    (double)web_snap.sv.qerr_ns, web_snap.sv.qerr_applied, web_snap.sv.qerr_missing, web_snap.sv.tow_mismatch,

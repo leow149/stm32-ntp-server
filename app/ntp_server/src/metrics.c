@@ -65,6 +65,7 @@ static void send_gnss_metrics(struct wbuf *w)
 	wpr(w, "ntpnucleo_gnss_ubx_messages_total{msg=\"MON-RF\"} %u\n", g->mon_rf);
 	wpr(w, "ntpnucleo_gnss_ubx_messages_total{msg=\"SEC-SIG\"} %u\n", g->sec_sig);
 	wpr(w, "ntpnucleo_gnss_ubx_messages_total{msg=\"TIM-SVIN\"} %u\n", g->tim_svin);
+	wpr(w, "ntpnucleo_gnss_ubx_messages_total{msg=\"NAV-TIMEUTC\"} %u\n", g->nav_timeutc);
 	wpr(w, "ntpnucleo_gnss_ubx_messages_total{msg=\"other\"} %u\n", g->ubx_other);
 	mh(w, "gnss_ubx_bad_total", "counter", "UBX frames with bad checksum or length");
 	wpr(w, "ntpnucleo_gnss_ubx_bad_total %u\n", g->ubx_bad);
@@ -106,6 +107,11 @@ static void send_gnss_metrics(struct wbuf *w)
 	} else if (g->tmode == 2) {
 		mh(w, "gnss_fixed_position_accuracy_meters", "gauge", "Accuracy of the fixed position");
 		wpr(w, "ntpnucleo_gnss_fixed_position_accuracy_meters %.3f\n", (double)g->fixed_acc_m);
+	}
+	if (g->tacc_ms != 0 && k_uptime_get() - g->tacc_ms < 5000 && g->tacc_valid) {
+		mh(w, "gnss_time_accuracy_seconds", "gauge",
+		   "Receiver's own time accuracy estimate (NAV-TIMEUTC tAcc)");
+		wpr(w, "ntpnucleo_gnss_time_accuracy_seconds %.9f\n", (double)g->tacc_ns * 1e-9);
 	}
 	mh(w, "pps_qerr_seconds", "gauge", "TIM-TP quantisation error applied to the last PPS edge");
 	wpr(w, "ntpnucleo_pps_qerr_seconds %.12f\n", (double)web_snap.sv.qerr_ns / 1e9);

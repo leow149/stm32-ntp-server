@@ -230,3 +230,12 @@ and the check right after the update ran before SLAAC had added its address. Fix
 socket sets `IPV6_RECVPKTINFO` (`CONFIG_NET_CONTEXT_RECV_PKTINFO`) and replies with
 `zsock_sendmsg` carrying that address as `IPV6_PKTINFO`; `no_dst` counts IPv6 requests
 without it. Check after updates: router capture shows replies from `::c89`.
+
+## 2026-12-20: full-size frames dropped; receiver tAcc
+
+The router advertises MTU 1492 in IPv6 RAs; Zephyr applies it to the interface, and the STM32
+driver sized RX buffers by MTU + header, so every frame over 1506 bytes (normal 1500-byte IPv4
+broadcasts from the LAN, big pings) was dropped with "Failed to append RX buffer to context
+buffer". Fixed in the fork (RX buffer sized by the received frame). Test: `ping -s 1472 -M do`
+must be answered. Also new: UBX NAV-TIMEUTC at 1 Hz, the receiver's own time accuracy
+estimate (`tacc_ns` in status.json, `ntpnucleo_gnss_time_accuracy_seconds`, dashboard row).
