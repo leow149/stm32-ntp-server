@@ -45,6 +45,7 @@ struct srv {
 static struct fallback_state fb, fb_shared; /* fb: upstream thread only */
 static struct k_spinlock fblock;
 static bool fb_stepped; /* the fallback has set the clock itself (GPS may never have) */
+static int64_t fb_span_ns; /* spread of the servers' offsets (max - min) */
 
 void upstream_get_state(struct fallback_state *out)
 {
@@ -273,6 +274,7 @@ static void combine(void)
 	}
 	fresh_off = fresh_cnt > 0 ? median(fresh, fresh_cnt) : 0;
 	fb.offset_ns = median(offs, cnt);
+	fb_span_ns = offs[cnt - 1] - offs[0];
 	fb.stratum = (uint8_t)MIN(best_st + 1U, 15U);
 	fb.refid = refid;
 	fb.disp_us = (uint32_t)MIN((llabs(offs[cnt - 1] - offs[0]) / 2 + best_dly / 2) / 1000 + 100,
@@ -320,9 +322,11 @@ static void steer(void)
 		printk("upstream: PPS lost and holdover expired, NTP fallback active (rate %.1f ppb, "
 		       "bias %lld us)\n", fb_integ, (long long)(fb.bias_ns / 1000));
 	}
-	if (fb_stepped && llabs(off) > 1000LL * NSEC_PER_SEC) {
-		/* the clock was set from NTP before: a jump this large again means bad data,
-		 * never act on it
+	if ((fb_stepped || sv.stepped) && llabs(off) > 1000LL * NSEC_PER_SEC &&
+	    (fb.nservers < 3U || fb_span_ns > NSEC_PER_SEC)) {
+		/* the clock was set before (GPS or NTP): a jump this large needs at least three
+		 * servers agreeing within 1 s, otherwise it is bad data. Agreement still lets a
+		 * wrong first step be corrected.
 		 */
 		printk("upstream: refusing implausible step %+lld s\n", (long long)(off / NSEC_PER_SEC));
 		fb.active = false;

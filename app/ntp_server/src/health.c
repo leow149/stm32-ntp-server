@@ -24,7 +24,7 @@ static const struct {
 	[HB_SERVO] = {"servo", HB_SERVO_MAX_MS},
 	[HB_NTP] = {"ntp", HB_NTP_MAX_MS},
 	[HB_UPSTREAM] = {"upstream", HB_UP_MAX_MS},
-	[HB_WEB] = {"web", 60000},
+	[HB_WEB] = {"web", 20000},
 	[HB_GNSS] = {"gnss", 60000},
 	[HB_GNSS_RX] = {"gnss-rx", 10000},  /* wakes at least every 0.5 s */
 	[HB_TEMPCO] = {"tempco", 30000},    /* loops every second */
@@ -193,7 +193,13 @@ bool health_tick(void)
 /* Reboot right away on a fatal error instead of halting until the watchdog fires. */
 void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)
 {
-	ARG_UNUSED(esf);
-	printk("fatal error %u: rebooting\n", reason);
+	const char *name = k_thread_name_get(k_current_get());
+
+	if (esf != NULL) {
+		printk("fatal error %u in %s: pc %08x lr %08x; rebooting\n", reason,
+		       name ? name : "?", esf->basic.pc, esf->basic.lr);
+	} else {
+		printk("fatal error %u in %s; rebooting\n", reason, name ? name : "?");
+	}
 	sys_reboot(SYS_REBOOT_COLD);
 }

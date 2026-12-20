@@ -5,6 +5,7 @@
  */
 #include <zephyr/kernel.h>
 #include <zephyr/net/socket.h>
+#include <zephyr/sys/fdtable.h>
 #include <string.h>
 #include <strings.h>
 
@@ -48,14 +49,29 @@ static void serve(int fd)
 	struct zsock_timeval tv = {.tv_sec = 1};
 	int64_t deadline = k_uptime_get() + CONN_MS;
 
-	(void)zsock_setsockopt(fd, ZSOCK_SOL_SOCKET, ZSOCK_SO_RCVTIMEO, &tv, sizeof(tv));
-	(void)zsock_setsockopt(fd, ZSOCK_SOL_SOCKET, ZSOCK_SO_SNDTIMEO, &tv, sizeof(tv));
+	if (zsock_setsockopt(fd, ZSOCK_SOL_SOCKET, ZSOCK_SO_RCVTIMEO, &tv, sizeof(tv)) < 0 ||
+	    zsock_setsockopt(fd, ZSOCK_SOL_SOCKET, ZSOCK_SO_SNDTIMEO, &tv, sizeof(tv)) < 0) {
+		printk("web: socket timeouts unavailable (%d), dropping connection\n", errno);
+		return;
+	}
 	while (n < sizeof(req) - 1 && k_uptime_get() < deadline) {
-		ssize_t r = zsock_recv(fd, req + n, sizeof(req) - 1 - n, 0);
+		/* wait with poll so a client that sends nothing (or whose segments were
+		 * dropped) can never hold this thread past the deadline
+		 */
+		struct zsock_pollfd p = {.fd = fd, .events = ZSOCK_POLLIN};
+		int pr = zsock_poll(&p, 1, (int)CLAMP(deadline - k_uptime_get(), 0, 1000));
+		ssize_t r;
 
 		health_beat(HB_WEB);
+		if (pr == 0) {
+			continue;
+		}
+		if (pr < 0) {
+			break;
+		}
+		r = zsock_recv(fd, req + n, sizeof(req) - 1 - n, ZSOCK_MSG_DONTWAIT);
 		if (r < 0 && errno == EAGAIN) {
-			continue; /* 1 s receive timeout; the deadline bounds the whole wait */
+			continue;
 		}
 		if (r <= 0) {
 			break;
@@ -112,8 +128,15 @@ static void serve(int fd)
 		hdr(&w, "200 OK", "text/plain; charset=utf-8", "");
 		send_log(&w);
 	} else if (strcmp(path, "/threads") == 0) {
-		/* the watchdog's stall dump on demand: written to /log, then shown */
-		health_dump_threads();
+		/* the watchdog's stall dump on demand: written to /log, then shown. At most once a
+		 * minute, so requests cannot flush the post-mortem log out of the ring
+		 */
+		static int64_t last_dump_ms = -60000;
+
+		if (k_uptime_get() - last_dump_ms >= 60000) {
+			last_dump_ms = k_uptime_get();
+			health_dump_threads();
+		}
 		hdr(&w, "200 OK", "text/plain; charset=utf-8", "");
 		send_log(&w);
 	} else if (strcmp(path, "/sky.json") == 0) {
@@ -153,6 +176,7 @@ static int listen_on(int family)
 
 		ret = zsock_bind(s, (struct net_sockaddr *)&a, sizeof(a));
 	}
+	(void)zsock_fcntl(s, ZVFS_F_SETFL, ZVFS_O_NONBLOCK); /* accept() after poll never waits */
 	if (ret < 0 || zsock_listen(s, 2) < 0) {
 		printk("web: bind/listen(%d) failed %d\n", family, errno);
 		zsock_close(s);
@@ -188,6 +212,7 @@ static void web_main(void)
 				int c = zsock_accept(fds[i].fd, NULL, NULL);
 
 				if (c >= 0) {
+					(void)zsock_fcntl(c, ZVFS_F_SETFL, 0);
 					serve(c);
 					zsock_close(c);
 				}
