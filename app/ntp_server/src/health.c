@@ -5,6 +5,8 @@
 #include <zephyr/drivers/hwinfo.h>
 #include <zephyr/fatal.h>
 
+#include <zephyr/linker/linker-defs.h>
+
 #include "health.h"
 
 #define WDT_TIMEOUT_MS   16000
@@ -44,9 +46,13 @@ void health_beat(enum hb_id id)
 	hb_tid[id] = k_current_get();
 }
 
-/* Where each switched-out thread is: on Cortex-M its PC and LR are in the exception frame
- * at its saved PSP (r0-r3, r12, lr, pc, xpsr). Printed once per stall, so the log shows what
- * a stalled thread waits for (resolve with addr2line on zephyr.elf).
+/* Where each switched-out thread is, printed once per stall:
+ * - pc/lr from the exception frame at its saved PSP (r0-r3, r12, lr, pc, xpsr; FP registers
+ *   are kept in the thread struct, not on the stack). For a blocked thread these point into
+ *   the context switch, so also:
+ * - the mutex it waits for and that mutex's owner (priority-inheritance bookkeeping), and
+ * - up to 10 code addresses found on its stack: a heuristic backtrace (some are stale).
+ * Resolve with: addr2line -fipe build/ntp_server/zephyr/zephyr.elf <addr>...
  */
 static void dump_cb(const struct k_thread *t, void *user)
 {
@@ -58,21 +64,55 @@ static void dump_cb(const struct k_thread *t, void *user)
 		return;
 	}
 	const uint32_t *f = (const uint32_t *)t->callee_saved.psp;
+	const uint32_t *top = (const uint32_t *)(t->stack_info.start + t->stack_info.size);
 	uint32_t pc = 0U, lr = 0U;
+	bool ok = f != NULL && (uintptr_t)f >= t->stack_info.start && f + 8 <= top;
 
-	if (f != NULL && (uintptr_t)f >= t->stack_info.start &&
-	    (uintptr_t)(f + 8) <= t->stack_info.start + t->stack_info.size) {
+	if (ok) {
 		lr = f[5];
 		pc = f[6];
 	}
-	printk("  thread %-16s %-10s pc %08x lr %08x\n", name ? name : "?",
+	printk("  %-14s %-9s pc %08x lr %08x", name ? name : "?",
 	       k_thread_state_str((k_tid_t)t, st, sizeof(st)), pc, lr);
+#if Z_MUTEX_PI_ENABLED
+	const struct k_mutex *m = t->mutex_pended_on;
+
+	if (m != NULL) {
+		const char *on = m->owner ? k_thread_name_get(m->owner) : NULL;
+
+		printk(" mutex %p owner %s", (void *)m, on ? on : (m->owner ? "?" : "none"));
+	}
+#endif
+	if (t->base.pended_on != NULL) {
+		printk(" waitq %p", (void *)t->base.pended_on);
+	}
+	if (ok) {
+		int k = 0;
+
+		printk(" bt");
+		for (const uint32_t *q = f + 8; q < top && k < 10; q++) {
+			uint32_t v = *q;
+
+			if ((v & 1U) != 0U && v > (uint32_t)(uintptr_t)__text_region_start &&
+			    v < (uint32_t)(uintptr_t)__text_region_end) {
+				printk(" %08x", v & ~1U);
+				k++;
+			}
+		}
+	}
+	printk("\n");
 }
 
 static void dump_threads(enum hb_id id)
 {
 	printk("watchdog: %s stalled; threads (web/ntp tids %p/%p):\n", hb_cfg[id].name,
 	       (void *)hb_tid[HB_WEB], (void *)hb_tid[HB_NTP]);
+	k_thread_foreach_unlocked(dump_cb, NULL);
+}
+
+void health_dump_threads(void)
+{
+	printk("threads (on request):\n");
 	k_thread_foreach_unlocked(dump_cb, NULL);
 }
 

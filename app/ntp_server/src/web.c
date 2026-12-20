@@ -1,5 +1,6 @@
 /*
- * HTTP on port 80: dashboard (/), Prometheus metrics (/metrics), /status.json, /history.json.
+ * HTTP on port 80: dashboard (/), Prometheus metrics (/metrics), /status.json, /history.json,
+ * /threads (thread dump into /log).
  * One connection at a time; Connection: close. History rings are filled by the servo.
  */
 #include <zephyr/kernel.h>
@@ -108,6 +109,11 @@ static void serve(int fd)
 		hdr(&w, "200 OK", "application/json", "");
 		send_status(&w);
 	} else if (strcmp(path, "/log") == 0) {
+		hdr(&w, "200 OK", "text/plain; charset=utf-8", "");
+		send_log(&w);
+	} else if (strcmp(path, "/threads") == 0) {
+		/* the watchdog's stall dump on demand: written to /log, then shown */
+		health_dump_threads();
 		hdr(&w, "200 OK", "text/plain; charset=utf-8", "");
 		send_log(&w);
 	} else if (strcmp(path, "/sky.json") == 0) {
