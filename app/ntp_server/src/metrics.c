@@ -1,6 +1,8 @@
 /* Prometheus text exposition (/metrics). */
 #include <zephyr/kernel.h>
 #include <zephyr/version.h>
+#include <zephyr/net/net_pkt.h>
+#include <zephyr/net_buf.h>
 #include <math.h>
 
 #include "web_priv.h"
@@ -161,6 +163,42 @@ static void send_stack_metrics(struct wbuf *w)
 	}
 }
 
+/* network packet/buffer pools: running out of RX ones drops frames ("Failed to obtain RX
+ * buffer"); max_used is the high-water mark since boot */
+static void send_pool_metrics(struct wbuf *w)
+{
+	struct k_mem_slab *rx, *tx;
+	struct net_buf_pool *rxd, *txd;
+	static const char *const name[4] = {"rx_pkt", "tx_pkt", "rx_buf", "tx_buf"};
+	uint32_t fr[4], sz[4], mx[4];
+
+	net_pkt_get_info(&rx, &tx, &rxd, &txd);
+	fr[0] = k_mem_slab_num_free_get(rx);
+	sz[0] = rx->info.num_blocks;
+	mx[0] = k_mem_slab_max_used_get(rx);
+	fr[1] = k_mem_slab_num_free_get(tx);
+	sz[1] = tx->info.num_blocks;
+	mx[1] = k_mem_slab_max_used_get(tx);
+	fr[2] = (uint32_t)atomic_get(&rxd->avail_count);
+	sz[2] = rxd->buf_count;
+	mx[2] = rxd->max_used;
+	fr[3] = (uint32_t)atomic_get(&txd->avail_count);
+	sz[3] = txd->buf_count;
+	mx[3] = txd->max_used;
+	mh(w, "net_pool_free", "gauge", "Free network packets/buffers per pool");
+	for (int i = 0; i < 4; i++) {
+		wpr(w, "ntpnucleo_net_pool_free{pool=\"%s\"} %u\n", name[i], fr[i]);
+	}
+	mh(w, "net_pool_size", "gauge", "Network packets/buffers per pool");
+	for (int i = 0; i < 4; i++) {
+		wpr(w, "ntpnucleo_net_pool_size{pool=\"%s\"} %u\n", name[i], sz[i]);
+	}
+	mh(w, "net_pool_max_used", "gauge", "Most network packets/buffers in use at once since boot");
+	for (int i = 0; i < 4; i++) {
+		wpr(w, "ntpnucleo_net_pool_max_used{pool=\"%s\"} %u\n", name[i], mx[i]);
+	}
+}
+
 void send_metrics(struct wbuf *w)
 {
 	struct snap *s = &web_snap;
@@ -172,6 +210,7 @@ void send_metrics(struct wbuf *w)
 	mh(w, "uptime_seconds", "gauge", "Seconds since boot");
 	wpr(w, "ntpnucleo_uptime_seconds %lld\n", s->uptime_s);
 	send_stack_metrics(w);
+	send_pool_metrics(w);
 	mh(w, "reset_cause", "gauge", "hwinfo reset cause bits of the last reset");
 	wpr(w, "ntpnucleo_reset_cause %u\n", health_reset_cause());
 
