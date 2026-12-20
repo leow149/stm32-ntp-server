@@ -21,6 +21,7 @@
 #include <zephyr/net/net_if.h>
 #include <zephyr/net/net_ip.h>
 
+#include "statusled.h"
 #include "health.h"
 #include "fwupdate.h"
 #include "netcfg.h"
@@ -59,6 +60,7 @@ int main(void)
 		fwupdate_tick(healthy);
 		netcfg_tick();
 		leap_tick();
+		statusled_tick();
 
 		if (++tick % 60U != 0U) {
 			continue;

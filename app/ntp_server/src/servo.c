@@ -52,7 +52,6 @@ static void publish(void)
 #define QERR_MAX_PS 50000
 
 
-static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
 
 /* ---- servo ---- */
 static double integ_ppb; /* integral term, starts at the measured crystal offset */
@@ -76,7 +75,6 @@ static void servo_main(void)
 	bool took_over = false; /* rate taken over from the NTP fallback */
 
 	printk("\n=== servo: PTP clock disciplined to GPS PPS (KP %.3f, KI %.4f) ===\n", KP, KI);
-	gpio_pin_configure_dt(&led, GPIO_OUTPUT_INACTIVE);
 	if (!timebase_ready()) {
 		printk("GPS UART or PTP clock not ready\n");
 		return;
@@ -114,7 +112,6 @@ static void servo_main(void)
 			continue;
 		}
 		cnt++;
-		gpio_pin_toggle_dt(&led);
 
 		/* quantisation error of this edge (TIM-TP arrived during the previous second) */
 		int32_t q_ps = 0;
