@@ -172,7 +172,7 @@ def run_tcp(link, port):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--host", default="192.0.2.6")
+    ap.add_argument("--host", default=os.environ.get("NTP_NUCLEO_HOST", "ntp-nucleo.local"))
     ap.add_argument("--port", type=int, default=2217)
     ap.add_argument("--key", default=os.path.expanduser("~/.config/ntp-nucleo/uart-bridge.key"))
     ap.add_argument("--tcp", type=int, metavar="PORT", help="local TCP port instead of a pty")

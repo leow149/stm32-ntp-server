@@ -3,6 +3,10 @@ cmake_minimum_required(VERSION 3.20.0)
 if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/version.conf)
   list(APPEND EXTRA_CONF_FILE ${CMAKE_CURRENT_LIST_DIR}/version.conf)
 endif()
+# site settings (service addresses, DNS server), not in the repo: see local.conf.example
+if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/local.conf)
+  list(APPEND EXTRA_CONF_FILE ${CMAKE_CURRENT_LIST_DIR}/local.conf)
+endif()
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(ntp_server)

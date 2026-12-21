@@ -5,11 +5,11 @@
 # so the erase is done in one go up front; NTP answers are delayed for a few seconds then.
 # The new image confirms itself after 2 min if it is healthy (all threads alive, IPv4 up);
 # if it crashes, hangs or never confirms, MCUboot boots the previous image again.
-#   ./build.sh && ./ota.sh [host]
+#   ./build.sh && ./ota.sh HOST     (or set NTP_NUCLEO_HOST)
 set -euo pipefail
 APP=$(cd "$(dirname "$0")" && pwd)
 ZP=$(cd "$APP/../../zephyrproject" && pwd)
-HOST=${1:-192.0.2.6}
+HOST=${1:-${NTP_NUCLEO_HOST:?usage: ota.sh HOST (or set NTP_NUCLEO_HOST)}}
 SMP=("$ZP/.venv/bin/smpmgr" --ip "$HOST" --timeout 20 --mtu 1024)
 
 active_slot() {

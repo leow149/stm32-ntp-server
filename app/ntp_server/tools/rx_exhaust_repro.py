@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Reproduce RX pool exhaustion on ntp-nucleo: unicast mDNS-like bursts to 192.0.2.6:5353
+"""Reproduce RX pool exhaustion on the board: unicast mDNS-like bursts to BOARD:5353
 (only the board receives them) while 3 threads fetch HTTP like the dashboard.
-Usage: repro.py ROUNDS BURST GAP_S"""
+Usage: rx_exhaust_repro.py BOARD_IP ROUNDS BURST GAP_S"""
 import socket, struct, sys, threading, time, urllib.request
-B = "192.0.2.6"
-rounds, burst, gap = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])
+B = sys.argv[1]
+rounds, burst, gap = int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4])
 
 def query():
     """Questions for the board's own records: it has to build and send answers (legacy

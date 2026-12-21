@@ -1,0 +1,20 @@
+# ntp_server application settings. Site-specific values belong in local.conf (not in the repo).
+
+menu "NTP server"
+
+config NTP_SERVICE_IPV4
+	string "IPv4 address that marks this board as the LAN time service"
+	default ""
+	help
+	  When DHCP hands out exactly this address, NTP_SERVICE_IPV6 is added to the
+	  interface. Leave empty to use only the DHCP and SLAAC addresses.
+
+config NTP_SERVICE_IPV6
+	string "Fixed IPv6 service address (e.g. a ULA)"
+	default ""
+	help
+	  Added once the board holds NTP_SERVICE_IPV4; NTP replies to it are sent from it.
+
+endmenu
+
+source "Kconfig.zephyr"

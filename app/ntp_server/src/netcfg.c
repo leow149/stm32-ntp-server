@@ -6,10 +6,11 @@
 
 #include "netcfg.h"
 
-/* Service addresses: the ULA is added only once DHCP has handed out the service IPv4
- * (the old old-server still holds the ULA until the cutover). */
-#define SERVICE_IPV4     "192.0.2.6"
-#define SERVICE_ULA      "2001:db8:0::c89"
+/* Optional service address (Kconfig NTP_SERVICE_IPV4 / NTP_SERVICE_IPV6, e.g. in local.conf):
+ * the fixed IPv6 address is added only once DHCP has handed out the service IPv4, so a second
+ * board on the same LAN (or the server being replaced) never claims it at the same time. */
+#define SERVICE_IPV4     CONFIG_NTP_SERVICE_IPV4
+#define SERVICE_ULA      CONFIG_NTP_SERVICE_IPV6
 
 DNS_SD_REGISTER_UDP_SERVICE(ntp_sd, CONFIG_NET_HOSTNAME, "_ntp", "local", DNS_SD_EMPTY_TXT, 123);
 
@@ -20,7 +21,7 @@ static void service_ula_check(struct net_if *iface)
 	struct net_in6_addr ula;
 	struct net_in_addr *a4;
 
-	if (added || iface == NULL) {
+	if (added || iface == NULL || SERVICE_IPV4[0] == '\0' || SERVICE_ULA[0] == '\0') {
 		return;
 	}
 	a4 = net_if_ipv4_get_global_addr(iface, NET_ADDR_PREFERRED);

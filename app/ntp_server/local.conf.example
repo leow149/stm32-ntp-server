@@ -1,0 +1,9 @@
+# Site settings: copy to local.conf (gitignored) and adapt. Both build variants pick it up.
+
+# Fixed service address: added once DHCP hands out the service IPv4 (documentation addresses here).
+#CONFIG_NTP_SERVICE_IPV4="192.0.2.6"
+#CONFIG_NTP_SERVICE_IPV6="fd00:db8::123"
+
+# Fixed DNS server instead of the one from DHCP
+#CONFIG_DNS_SERVER_IP_ADDRESSES=y
+#CONFIG_DNS_SERVER1="192.0.2.1"
