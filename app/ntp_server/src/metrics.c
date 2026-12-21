@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Prometheus text exposition (/metrics). */
 #include <zephyr/kernel.h>
 #include <zephyr/version.h>

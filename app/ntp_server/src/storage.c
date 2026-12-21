@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /*
  * Persistent settings in the last flash sector (128 KiB, partition "storage"), plus a
  * scratch area for larger, expendable data, with power-fail safe compaction.

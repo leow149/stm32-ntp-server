@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /*
  * Backup of the receiver's navigation database (almanac, ephemerides) in the Nucleo's flash.
  *

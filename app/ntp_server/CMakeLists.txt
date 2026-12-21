@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 cmake_minimum_required(VERSION 3.20.0)
 # image version 1.0.0+<build time>, written by build.sh (MCUboot boots the higher version)
 if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/version.conf)

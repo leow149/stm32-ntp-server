@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Shared between gnss.c (receive, decode) and gnss_cfg.c (configuration, survey-in). */
 #ifndef GNSS_PRIV_H_
 #define GNSS_PRIV_H_

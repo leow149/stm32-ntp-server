@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* NTP upstream client: fallback reference when PPS is lost, monitor otherwise. */
 #ifndef UPSTREAM_H_
 #define UPSTREAM_H_

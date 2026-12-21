@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # ntp_server application settings. Site-specific values belong in local.conf (not in the repo).
 
 menu "NTP server"

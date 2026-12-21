@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Internal to the web modules: buffered writer, page snapshot and the page writers. */
 #ifndef WEB_PRIV_H_
 #define WEB_PRIV_H_

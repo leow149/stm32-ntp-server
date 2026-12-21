@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* PPS capture: TIM2 input capture of the GPS TIMEPULSE edge, queued as events. */
 #ifndef PPS_H_
 #define PPS_H_

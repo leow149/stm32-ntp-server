@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Watchdog (IWDG) feeder, thread heartbeats, reset cause and the fatal error handler. */
 #include <zephyr/kernel.h>
 #include <zephyr/sys/reboot.h>

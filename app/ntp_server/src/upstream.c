@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /*
  * NTP upstream client: monitors GPS time against public servers, steers the PTP
  * clock when PPS is lost, forwards upstream leap-second warnings and executes the

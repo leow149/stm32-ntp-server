@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* History rings (1 s PPS error, per-minute stats) and their JSON writer. */
 #ifndef HISTORY_H_
 #define HISTORY_H_

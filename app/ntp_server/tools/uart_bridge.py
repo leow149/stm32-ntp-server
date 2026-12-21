@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Client for the ntp-nucleo network UART bridge (src/uart_bridge.c, TCP 2217).
 
 Logs in with the shared key (HMAC-SHA256 challenge-response) and then offers the GPS

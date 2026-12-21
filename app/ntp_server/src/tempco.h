@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Crystal temperature model and the holdover error estimate built on it. */
 #ifndef TEMPCO_H_
 #define TEMPCO_H_

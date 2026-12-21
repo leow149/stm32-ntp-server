@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
 # Network firmware update over SMP/UDP (MCUboot direct-XIP with revert).
 # Erases the slot that is NOT running, uploads the image built for it (resuming after lost
 # packets), marks it for test and resets. Flash erase stalls the whole MCU (single-bank flash),

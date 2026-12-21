@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Simulated STM32H7 flash: 32-byte ECC words, write only to erased words, an interrupted
  * write or erase leaves unreadable words. A "power cut" at flash step N ends the process.
  */

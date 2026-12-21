@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Run a u-blox host tool (e.g. ubxfwupdate -p STDIO) against the GPS module, read-only.
 
 The tool's stdin/stdout are connected to the module via the network UART bridge

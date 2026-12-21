@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /*
  * Console copy for /log: every printk character also goes into a 16 KiB RAM ring, with the
  * uptime at the start of each line. Needed once the board runs without the ST-LINK console.

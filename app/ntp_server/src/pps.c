@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* TIM2 input capture of the GPS PPS edge, paired with a snapshot of the ETH PTP time. */
 #include <zephyr/kernel.h>
 #include <zephyr/irq.h>

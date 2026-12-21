@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* History rings (1 s PPS error, last hour; per-minute stats, last 24 h) and their JSON writer.
  * Keyed on the PTP clock (UTC), so holdover and fallback periods are recorded too.
  */

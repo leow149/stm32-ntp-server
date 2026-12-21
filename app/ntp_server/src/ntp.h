@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* NTP server: counters, client table and the transmit timestamp correction. */
 #ifndef NTP_H_
 #define NTP_H_

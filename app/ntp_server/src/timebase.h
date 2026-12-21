@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* PTP hardware clock access and the shared time/NTP-format helpers. */
 #ifndef TIMEBASE_H_
 #define TIMEBASE_H_

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* PTP hardware clock access and the shared time/NTP-format helpers. */
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Reproduce RX pool exhaustion on the board: unicast mDNS-like bursts to BOARD:5353
 (only the board receives them) while 3 threads fetch HTTP like the dashboard.
 Usage: rx_exhaust_repro.py BOARD_IP ROUNDS BURST GAP_S"""

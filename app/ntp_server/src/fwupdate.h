@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* MCUboot image info and the confirm/revert logic of a freshly updated image. */
 #ifndef FWUPDATE_H_
 #define FWUPDATE_H_

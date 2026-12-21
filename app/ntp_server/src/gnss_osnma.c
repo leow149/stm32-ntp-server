@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /*
  * Galileo OSNMA aiding for the F10T (TIM 3.02).
  *

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Drill for a receiver firmware update over the network UART bridge, without updating.
 
 Runs everything a firmware update tool needs from the link, and nothing that writes the

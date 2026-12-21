@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /*
  * GPS-disciplined PTP hardware clock on NUCLEO-H723ZG.
  * F10T NMEA on LPUART1 (D0/D1), TIMEPULSE on PA3 (A0) -> TIM2_CH4 capture (275 MHz).

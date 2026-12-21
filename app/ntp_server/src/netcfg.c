@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Network configuration helpers: service ULA, router solicitation, DNS-SD registration. */
 #include <zephyr/kernel.h>
 #include <zephyr/net/net_if.h>

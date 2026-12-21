@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Persistent RFC 7217 secret: generated once from the hardware RNG, kept in flash (storage.c). */
 #include <stddef.h>
 #include <stdint.h>

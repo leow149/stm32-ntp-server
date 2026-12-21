@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
 # Build MCUboot + the app (sysbuild). The image version is 1.0.0+<unix time>, so every build
 # ranks higher than the running one (direct-XIP boots the higher version).
 #   ./build.sh            incremental build

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /*
  * u-blox NEO-F10T on LPUART1: receive path (NMEA lines to nmea.c, UBX frames decoded here)
  * and configuration over the Nucleo TX line (D1/PB6 -> F10T RX).

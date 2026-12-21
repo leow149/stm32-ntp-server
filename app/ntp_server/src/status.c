@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* JSON status page, sky view and the console log endpoint. */
 #include <zephyr/kernel.h>
 #include <zephyr/net/net_if.h>

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Policy: which reference the NTP server announces. */
 #include <zephyr/kernel.h>
 #include <string.h>

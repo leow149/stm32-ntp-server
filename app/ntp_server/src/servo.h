@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* PI servo disciplining the PTP clock to the GPS PPS, and the state it publishes. */
 #ifndef SERVO_H_
 #define SERVO_H_

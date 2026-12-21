@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /*
  * Network access to the GPS module's UART (TCP 2217), for u-center, pyubx2 and firmware
  * updates without unwiring anything. Client: tools/uart_bridge.py (local pty or TCP port).

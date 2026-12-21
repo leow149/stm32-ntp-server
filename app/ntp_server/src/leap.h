@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Leap seconds: announcement (GNSS, else upstream majority) and execution on the PTP clock. */
 #ifndef LEAP_H_
 #define LEAP_H_

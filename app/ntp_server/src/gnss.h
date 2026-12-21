@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* u-blox NEO-F10T receiver: UBX decoding, sky view, qErr, survey-in/fixed position. */
 #ifndef GNSS_H_
 #define GNSS_H_

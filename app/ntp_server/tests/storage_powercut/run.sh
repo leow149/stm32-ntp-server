@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
 # Host test: storage.c on a simulated STM32H7 flash, power cut at every flash step.
 # Expect "TOTAL BAD: 0".
 set -eu

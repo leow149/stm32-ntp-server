@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Persistent settings in flash: IID secret and 20-byte typed records. */
 #ifndef STORAGE_H_
 #define STORAGE_H_

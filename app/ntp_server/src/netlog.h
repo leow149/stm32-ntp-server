@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Console copy in a RAM ring, read back by the /log endpoint. */
 #ifndef NETLOG_H_
 #define NETLOG_H_

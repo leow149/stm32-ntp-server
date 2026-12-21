@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /*
  * HTTP on port 80: dashboard (/), Prometheus metrics (/metrics), /status.json, /history.json,
  * /threads (thread dump into /log).

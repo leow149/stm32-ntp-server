@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /*
  * NUCLEO-H723ZG GPS-disciplined stratum-1 NTP server.
  *

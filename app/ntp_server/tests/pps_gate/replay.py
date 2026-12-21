@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Replay the 2026-12-21 power-cycle PPS sequence through the servo's step rule (servo.c),
 without and with the receiver-validity gate. Input: the /log capture of that boot and the
 receiver tAcc series from Prometheus (absent = not valid). Mirrors servo.c: once stepped,

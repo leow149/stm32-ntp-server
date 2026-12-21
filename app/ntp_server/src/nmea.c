@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* NMEA parser: fix quality, satellite count and the UTC second labelling the PPS edge. */
 #include <zephyr/kernel.h>
 #include <zephyr/sys/timeutil.h>

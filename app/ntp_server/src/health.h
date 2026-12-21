@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Watchdog, thread heartbeats, reset cause and the fatal error handler. */
 #ifndef HEALTH_H_
 #define HEALTH_H_

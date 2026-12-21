@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Network configuration helpers: service ULA, router solicitation, DNS-SD registration. */
 #ifndef NETCFG_H_
 #define NETCFG_H_

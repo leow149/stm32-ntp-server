@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /*
  * Leap seconds. The u-blox receiver announces them (UBX-NAV-TIMELS, decoded in gnss.c); the
  * majority vote of the upstream NTP servers is the backup. The NTP leap indicator is only

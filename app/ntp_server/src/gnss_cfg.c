@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* u-blox NEO-F10T configuration: message rates, survey-in / fixed position, position in flash. */
 #include <zephyr/kernel.h>
 #include <string.h>

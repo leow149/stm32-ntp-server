@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /*
  * Status LEDs, updated once a second from the main loop. Steady when all is well, so the
  * board does not blink in normal operation:

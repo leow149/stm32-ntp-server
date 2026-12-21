@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Buffered socket writer for the web pages and the snapshot of everything they show. */
 #include <zephyr/kernel.h>
 #include <zephyr/net/socket.h>

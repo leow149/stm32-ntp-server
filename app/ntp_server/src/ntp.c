@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /*
  * Stratum-1 NTP server (RFC 5905, server mode only) on the GPS-disciplined PTP clock.
  *

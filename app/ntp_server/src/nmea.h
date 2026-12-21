@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* NMEA parser: fix/satellite counters and the UTC epoch of the latest valid RMC. */
 #ifndef NMEA_H_
 #define NMEA_H_

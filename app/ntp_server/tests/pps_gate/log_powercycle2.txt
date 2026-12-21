@@ -9,7 +9,7 @@ utlier -462565400 ns ignored (2/3)
 [  30186] gnss: output SEC-SIG every 4 epPPS 30122: outlier -475660240 ns ignored (2/3)
 [  30186] ochs: timeout
 [  30187] PPS 30123: outlier 29537722 ns ignored (1/3)
-[  30188] status: link up, IPv4 192.0.2.6, IPv6 2001:db8:0::c89 | servo stepped 1 locked 0 s, err -11 ns, rate -3738.5 ppb
+[  30188] status: link up, IPv4 192.0.2.6, IPv6 2001:db8::123 | servo stepped 1 locked 0 s, err -11 ns, rate -3738.5 ppb
 [  30188] gnss: output TIM-SVIN every 4 epochs: timeout
 [  30188] PPS 30124: outlier -465352699 ns ignored (1/3)
 [  30189] PPS 30125: outlier -465335363 ns ignored (2/3)
@@ -87,7 +87,7 @@ utlier -462565400 ns ignored (2/3)
 [  30247] gnss: output SEC-OSNMA every 8 epochs: timeout
 [  30247] PPS 30159: outlier -235989485 ns ignored (1/3)
 [  30248] PPS 30160: outlier -235972134 ns ignored (2/3)
-[  30248] status: link up, IPv4 192.0.2.6, IPv6 2001:db8:0::c89 | servo stepped 1 locked 0 s, err -11 ns, rate -3738.5 ppb
+[  30248] status: link up, IPv4 192.0.2.6, IPv6 2001:db8::123 | servo stepped 1 locked 0 s, err -11 ns, rate -3738.5 ppb
 [  30248] gnss: output NAV-TIMETRUSTED every 8 epochs: timeout
 [  30249] PPS 30161: outlier 273502496 ns ignored (1/3)
 [  30250] gnss: output NMEA GSVPPS 30162: outlier 273519832 ns ignored (2/3)
@@ -163,7 +163,7 @@ utlier -462565400 ns ignored (2/3)
 [  30307] PPS 30195: outlier -424392045 ns ignored (2/3)
 [  30307] gnss: output NMEA GLL every 0 epochs: timeout
 [  30307] PPS 30196: outlier 85049233 ns ignored (1/3)
-[  30308] status: link up, IPv4 192.0.2.6, IPv6 2001:db8:0::c89 | servo stepped 1 locked 0 s, err -11 ns, rate -248766.4 ppb
+[  30308] status: link up, IPv4 192.0.2.6, IPv6 2001:db8::123 | servo stepped 1 locked 0 s, err -11 ns, rate -248766.4 ppb
 [  30308] gnss: output NMEA VTG ePPS 30197: outlier 85066582 ns ignored (2/3)
 [  30308] very 0 epochs: timeout
 [  30308] gnss: time mode in module: 0 (ok)
@@ -223,7 +223,7 @@ utlier -462565400 ns ignored (2/3)
 [  30365] PPS 30218: err  +1450 ns  rate   -3641.6 ppb  xtal +3.655 ppm  fix=1 sats=2
 [  30366] PPS 30219: err  +1509 ns  rate   -3704.6 ppb  xtal +3.669 ppm  fix=1 sats=2
 [  30367] PPS 30220: err  +1520 ns  rate   -3753.5 ppb  xtal +3.676 ppm  fix=1 sats=2
-[  30368] status: link up, IPv4 192.0.2.6, IPv6 2001:db8:0::c89 | servo stepped 1 locked 12 s, err 1520 ns, rate -3753.5 ppb
+[  30368] status: link up, IPv4 192.0.2.6, IPv6 2001:db8::123 | servo stepped 1 locked 12 s, err 1520 ns, rate -3753.5 ppb
 [  30368] PPS 30221: err  +1460 ns  rate   -3779.3 ppb  xtal +3.658 ppm  fix=1 sats=2
 [  30369] PPS 30222: err  +1367 ns  rate   -3792.4 ppb  xtal +3.673 ppm  fix=1 sats=2
 [  30370] upstream: ptbtime1.ptb.de  192.53.103.108  st 1 off     +847 us dly 17913 us li 0
