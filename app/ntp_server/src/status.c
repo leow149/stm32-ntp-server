@@ -9,6 +9,7 @@
 #include "fwupdate.h"
 #include "health.h"
 #include "netlog.h"
+#include "storage.h"
 
 static void send_gnss_json(struct wbuf *w)
 {
@@ -50,10 +51,11 @@ static void send_gnss_json(struct wbuf *w)
 		wpr(w, "\"tacc_ns\":%lld,", fresh ? (long long)g->tacc_ns : -1LL);
 	}
 	wpr(w, "\"dbd\":{\"entries\":%u,\"bytes\":%u,\"saved_ago_s\":%lld,\"saves\":%u,"
-	    "\"restores\":%u,\"restored\":%u,\"rejected\":%u},",
+	    "\"restores\":%u,\"restored\":%u,\"rejected\":%u,\"scratch\":\"%s\"},",
 	    g->dbd_entries, g->dbd_bytes,
 	    g->dbd_saved_ms ? (long long)((k_uptime_get() - g->dbd_saved_ms) / 1000) : -1LL,
-	    g->dbd_saves, g->dbd_restores, g->dbd_restored, g->dbd_rejected);
+	    g->dbd_saves, g->dbd_restores, g->dbd_restored, g->dbd_rejected,
+	    storage_scratch_state());
 	wpr(w, "\"qerr\":{\"last_ns\":%.3f,\"applied\":%u,\"missing\":%u,\"tow_mismatch\":%u,"
 	    "\"rms_used\":%.1f,\"rms_plus\":%.1f,\"rms_minus\":%.1f}",
 	    (double)web_snap.sv.qerr_ns, web_snap.sv.qerr_applied, web_snap.sv.qerr_missing, web_snap.sv.tow_mismatch,
