@@ -15,6 +15,11 @@
 #define K_MSGOUT_TIM_SVIN 0x20910098U
 #define K_MSGOUT_NAV_TIMELS 0x20910061U
 #define K_MSGOUT_NAV_TIMEUTC 0x2091005cU
+#define K_MSGOUT_SEC_OSNMA 0x209106cbU     /* TIM 3.02 */
+#define K_MSGOUT_NAV_TIMETRUSTED 0x209103a9U /* TIM 3.02 */
+#define K_TP_TIMEGRID_TP1  0x2005000cU     /* 0 UTC, 1 GPS, ... 4 Galileo (3.02 default) */
+#define K_TP_ANT_CABLEDELAY 0x30050001U    /* ns, I2 */
+#define K_GAL_USE_OSNMA    0x10350005U     /* TIM 3.02 */
 /* NMEA sentences on by default that nothing here parses (only RMC and GGA are used) */
 #define K_MSGOUT_NMEA_GSV 0x209100c5U
 #define K_MSGOUT_NMEA_GSA 0x209100c0U
@@ -57,5 +62,8 @@ bool gnss_fixed_pos(int32_t *x, int32_t *y, int32_t *z, uint32_t *acc_01mm);
 void gnss_dbd_on_entry(const uint8_t *p, uint16_t len);
 void gnss_dbd_on_ack(const uint8_t *p, uint16_t len);
 void gnss_dbd_tick(void);
+int gnss_mga_send(const uint8_t *pl, uint16_t len, uint8_t id);
+/* Galileo OSNMA key and trusted-time aiding (gnss_osnma.c) */
+void gnss_osnma_tick(void);
 
 #endif /* GNSS_PRIV_H_ */

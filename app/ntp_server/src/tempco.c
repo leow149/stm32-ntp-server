@@ -207,12 +207,40 @@ static double sigma_ppb(void)
 	return s + shift;
 }
 
+/* Phase error estimate since the last PPS: |last error| + integral of sigma dt. Integrated
+ * (sigma changes with the temperature) rather than sigma(now) x age, so that the estimate never
+ * shrinks when the temperature drifts back: the error already accumulated stays. Callers
+ * pass the age since the last PPS; it is used only to tell whether there is a holdover.
+ */
+static struct k_spinlock ho_lock;
+static int64_t ho_pps_ms;   /* last_pps_ms the integral belongs to */
+static int64_t ho_t_ms;     /* integrated up to this time */
+static double ho_acc_ns;
+
 int64_t holdover_err_ns(int64_t age_ms)
 {
 	struct servo_state sv;
+	double sig = sigma_ppb();
+	int64_t now = k_uptime_get();
+	double acc;
 
 	servo_get(&sv);
-	return llabs(sv.last_err_ns) + (int64_t)(sigma_ppb() * (double)age_ms / 1000.0);
+	if (age_ms <= 0 || sv.last_pps_ms == 0) {
+		return llabs(sv.last_err_ns);
+	}
+	K_SPINLOCK(&ho_lock) {
+		if (ho_pps_ms != sv.last_pps_ms) {
+			ho_pps_ms = sv.last_pps_ms;
+			ho_t_ms = sv.last_pps_ms;
+			ho_acc_ns = 0.0;
+		}
+		if (now > ho_t_ms) {
+			ho_acc_ns += sig * (double)(now - ho_t_ms) / 1000.0;
+			ho_t_ms = now;
+		}
+		acc = ho_acc_ns;
+	}
+	return llabs(sv.last_err_ns) + (int64_t)acc;
 }
 
 bool holdover_ok(void)

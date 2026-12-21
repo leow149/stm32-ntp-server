@@ -421,6 +421,8 @@ function renderRx(g) {
     ["Signals", `${g.used} of ${(g.sv || []).length} tracked used · mean C/N0 ${g.cno_mean.toFixed(1)} dB-Hz, strongest ${g.cno_max} dB-Hz`],
     ["RF", g.rf ? `antenna ${ANT[g.rf.ant] || g.rf.ant} · noise ${g.rf.noise} · AGC ${g.rf.agc} / 8191 · CW suppression ${g.rf.cw} · jamming ${JAM[g.rf.jam]}` : "no MON-RF"],
     ["Security", g.sec ? `jamming ${SJAM[g.sec.jam]} · spoofing ${SSPF[g.sec.spf]}` : "no SEC-SIG"],
+    ["OSNMA", g.osnma ? (g.osnma.enabled ? `${g.osnma.auth_svs} of ${g.osnma.svs} Galileo satellites authenticated · Merkle root ${g.osnma.merkle_root ? "ok" : "missing"} · public key ${g.osnma.pubkey ? "ok" : "missing"}` : "off") +
+      (g.trusted ? ` · trusted time ${g.trusted.valid ? "valid" : "not valid"}` : "") : "no SEC-OSNMA (receiver firmware before TIM 3.02?)"],
     ["Receiver tAcc", g.tacc_ns >= 0 ? `${g.tacc_ns} ns (receiver's own estimate of its time accuracy, NAV-TIMEUTC)` : "no valid NAV-TIMEUTC"],
     ["PPS qErr", `last ${q.last_ns >= 0 ? "+" : ""}${q.last_ns.toFixed(2)} ns · ${q.applied} edges corrected, ${q.missing} without TIM-TP, ${q.tow_mismatch} mismatched` +
       (q.rms_used ? ` · last minute RMS ${q.rms_used.toFixed(1)} ns corrected vs ${Math.max(q.rms_plus, q.rms_minus).toFixed(1)} ns uncorrected` : "")],

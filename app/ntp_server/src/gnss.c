@@ -376,6 +376,42 @@ static void on_sec_sig(const uint8_t *p, uint16_t len)
 	k_spin_unlock(&gnss_lock, k);
 }
 
+/* SEC-OSNMA (0x27 0x0A): status bitfields, LSB first */
+static void on_sec_osnma(const uint8_t *p, uint16_t len)
+{
+	/* SEC-OSNMA v3: dsm word at 16, teslaKey at 20, generalAndSVs at 24 */
+	if (len < 28 || p[0] != 3U) {
+		return;
+	}
+	uint32_t gt = sys_get_le32(&p[24]);
+	k_spinlock_key_t k = k_spin_lock(&gnss_lock);
+
+	gnss_gi.osnma_nma_status = (p[1] >> 1) & 3U;
+	gnss_gi.osnma_en = p[2] & 1U;
+	gnss_gi.osnma_nsv = (p[2] >> 1) & 0x1FU;
+	gnss_gi.osnma_tesla = p[20] & 7U;
+	gnss_gi.osnma_auth_svs = gt & 0x3FU;
+	gnss_gi.osnma_tim_result = (gt >> 12) & 3U;
+	gnss_gi.osnma_merkle_ok = (gt >> 19) & 1U;
+	gnss_gi.osnma_pubkey_ok = (gt >> 23) & 1U;
+	gnss_gi.osnma_ms = k_uptime_get();
+	k_spin_unlock(&gnss_lock, k);
+}
+
+/* NAV-TIMETRUSTED (0x01 0x64) */
+static void on_nav_timetrusted(const uint8_t *p, uint16_t len)
+{
+	if (len < 36) {
+		return;
+	}
+	k_spinlock_key_t k = k_spin_lock(&gnss_lock);
+
+	gnss_gi.tt_valid = p[2] & 1U;
+	gnss_gi.tt_tacc_ms = sys_get_le32(&p[24]); /* propTAcc, ms */
+	gnss_gi.tt_ms = k_uptime_get();
+	k_spin_unlock(&gnss_lock, k);
+}
+
 K_SEM_DEFINE(gnss_svin_done_sem, 0, 1);
 
 static void on_tim_svin(const uint8_t *p, uint16_t len)
@@ -433,6 +469,8 @@ static void ubx_dispatch(uint8_t cls, uint8_t id, const uint8_t *p, uint16_t len
 	case 0x0135: on_nav_sat(p, len); break;
 	case 0x0A38: on_mon_rf(p, len); break;
 	case 0x2709: on_sec_sig(p, len); break;
+	case 0x270A: on_sec_osnma(p, len); break;
+	case 0x0164: on_nav_timetrusted(p, len); break;
 	case 0x0A04: on_mon_ver(p, len); break;
 	case 0x1380: gnss_dbd_on_entry(p, len); break;
 	case 0x1360: gnss_dbd_on_ack(p, len); break;

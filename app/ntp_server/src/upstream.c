@@ -300,6 +300,23 @@ static void combine(void)
 	fb.leap = (ins * 2 > cnt) ? 1U : (del * 2 > cnt) ? 2U : 0U;
 }
 
+/* PPS lost after the clock was locked and the holdover has run out: true once per PPS loss
+ * (an early poll, not a poll every few seconds if steer() then refuses to take over)
+ */
+static bool fallback_due(void)
+{
+	static int64_t done_for_pps;
+	struct servo_state sv;
+
+	servo_get(&sv);
+	if (!sv.stepped || sv.last_pps_ms == 0 || sv.last_pps_ms == done_for_pps ||
+	    k_uptime_get() - sv.last_pps_ms <= PPS_LOST_MS || holdover_ok() || fb.nservers < 2U) {
+		return false;
+	}
+	done_for_pps = sv.last_pps_ms;
+	return true;
+}
+
 static void steer(void)
 {
 	struct servo_state sv;
@@ -417,6 +434,13 @@ static void upstream_main(void)
 		for (int i = 0; i < POLL_S; i++) {
 			health_beat(HB_UPSTREAM);
 			k_sleep(K_SECONDS(1));
+			/* holdover just ran out: poll and take over now instead of up to
+			 * POLL_S s later (the server would announce unsynchronised meanwhile)
+			 */
+			if (!fb.active && i >= 5 && fallback_due()) {
+				printk("upstream: holdover expired, polling now\n");
+				break;
+			}
 		}
 	}
 }

@@ -44,6 +44,17 @@ static void send_gnss_json(struct wbuf *w)
 	    g->tmode, g->svin_dur, (double)g->svin_acc_m, g->svin_obs,
 	    g->svin_valid ? "true" : "false", g->svin_active ? "true" : "false",
 	    (double)g->fixed_acc_m, g->fixed_dur_s, SVIN_MIN_DUR_S, SVIN_ACC_01MM / 1e4);
+	if (g->osnma_ms != 0 && k_uptime_get() - g->osnma_ms < 60000) {
+		wpr(w, "\"osnma\":{\"enabled\":%s,\"svs\":%u,\"auth_svs\":%u,\"timing\":%u,"
+		    "\"nma\":%u,\"tesla\":%u,\"merkle_root\":%s,\"pubkey\":%s},",
+		    g->osnma_en ? "true" : "false", g->osnma_nsv, g->osnma_auth_svs,
+		    g->osnma_tim_result, g->osnma_nma_status, g->osnma_tesla,
+		    g->osnma_merkle_ok ? "true" : "false", g->osnma_pubkey_ok ? "true" : "false");
+	}
+	if (g->tt_ms != 0 && k_uptime_get() - g->tt_ms < 60000) {
+		wpr(w, "\"trusted\":{\"valid\":%s,\"tacc_ms\":%u},", g->tt_valid ? "true" : "false",
+		    g->tt_tacc_ms);
+	}
 	{
 		bool fresh = g->tacc_ms != 0 && k_uptime_get() - g->tacc_ms < 5000 && g->tacc_valid;
 

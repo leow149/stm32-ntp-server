@@ -45,6 +45,14 @@ struct gnss_info {
 	uint32_t tacc_ns;          /* receiver's time accuracy estimate (NAV-TIMEUTC) */
 	bool tacc_valid;           /* validTOW and validUTC set */
 	int64_t tacc_ms;           /* uptime of the last NAV-TIMEUTC, 0 = never */
+	/* Galileo OSNMA (SEC-OSNMA, TIM 3.02; layout as in pyubx2) */
+	int64_t osnma_ms;          /* uptime of the last SEC-OSNMA, 0 = never */
+	bool osnma_en, osnma_merkle_ok, osnma_pubkey_ok;
+	uint8_t osnma_nsv, osnma_auth_svs, osnma_tim_result, osnma_nma_status, osnma_tesla;
+	/* trusted time (NAV-TIMETRUSTED, TIM 3.02) */
+	int64_t tt_ms;             /* uptime of the last NAV-TIMETRUSTED, 0 = never */
+	bool tt_valid;
+	uint32_t tt_tacc_ms;       /* propTAcc, ms */
 	/* navigation database backup (gnss_dbd.c) */
 	uint32_t dbd_entries, dbd_bytes; /* last saved dump */
 	int64_t dbd_saved_ms;      /* uptime of the last save, 0 = none this boot */

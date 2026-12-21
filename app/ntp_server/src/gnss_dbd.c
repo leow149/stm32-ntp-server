@@ -36,7 +36,7 @@ static uint8_t buf[DBD_MAX] __aligned(32);
 static size_t blen;
 static uint32_t cap_n;
 static bool cap_overflow;
-static volatile enum { IDLE, DUMP, RESTORE } mode;
+static volatile enum { IDLE, DUMP, RESTORE, AID } mode;
 static uint32_t dump_count;
 static K_SEM_DEFINE(done_sem, 0, 1);
 static K_SEM_DEFINE(mga_ack_sem, 0, 1);
@@ -80,7 +80,7 @@ void gnss_dbd_on_ack(const uint8_t *p, uint16_t len)
 			dump_count = sys_get_le32(p + 4);
 			k_sem_give(&done_sem);
 		}
-	} else if (mode == RESTORE) {
+	} else if (mode == RESTORE || mode == AID) {
 		ack_type = p[0];
 		ack_info = p[2];
 		ack_id = p[3];
@@ -160,6 +160,24 @@ static int send_acked(const uint8_t *pl, uint16_t len, uint8_t id)
 			return ack_type == 1U ? 0 : ack_info; /* 0 accepted, else infoCode */
 		}
 	}
+}
+
+/* One acknowledged MGA message outside a restore (gnss_osnma.c), from the configuration
+ * thread like everything else here. 0 accepted, -1 no ack or ACKAIDING not set, else infoCode.
+ */
+int gnss_mga_send(const uint8_t *pl, uint16_t len, uint8_t id)
+{
+	const struct kv on = {K_NAVSPG_ACKAIDING, 1}, off = {K_NAVSPG_ACKAIDING, 0};
+
+	if (mode != IDLE || gnss_valset(&on, 1) != 1) {
+		return -1;
+	}
+	mode = AID;
+	int r = send_acked(pl, len, id);
+
+	mode = IDLE;
+	(void)gnss_valset(&off, 1);
+	return r;
 }
 
 static bool send_time(void)

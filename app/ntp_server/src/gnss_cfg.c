@@ -132,6 +132,7 @@ static void configure(void)
 		{K_MSGOUT_MON_RF, 4, "MON-RF"}, {K_MSGOUT_SEC_SIG, 4, "SEC-SIG"},
 		{K_MSGOUT_TIM_SVIN, 4, "TIM-SVIN"}, {K_MSGOUT_NAV_TIMELS, 60, "NAV-TIMELS"},
 		{K_MSGOUT_NAV_TIMEUTC, 1, "NAV-TIMEUTC"},
+		{K_MSGOUT_SEC_OSNMA, 8, "SEC-OSNMA"}, {K_MSGOUT_NAV_TIMETRUSTED, 8, "NAV-TIMETRUSTED"},
 		/* off: less UART load and parsing */
 		{K_MSGOUT_NMEA_GSV, 0, "NMEA GSV"}, {K_MSGOUT_NMEA_GSA, 0, "NMEA GSA"},
 		{K_MSGOUT_NMEA_GLL, 0, "NMEA GLL"}, {K_MSGOUT_NMEA_VTG, 0, "NMEA VTG"},
@@ -151,6 +152,29 @@ static void configure(void)
 		gnss_gi.tx_ok = true;
 	}
 	printk("gnss: %s / %s\n", gnss_gi.ver, gnss_gi.fwver);
+	/* Timepulse on GPS time (TIM 3.02 defaults to Galileo time: no pulse at all until
+	 * Galileo time is known, 16 min after the 3.02 update) and no antenna cable (the
+	 * antenna sits on the SMA). Only the time base and offset: the pin's level and
+	 * polarity are untouched (TIMEPULSE is SAFEBOOT_N on this board). Also stored in the
+	 * module's flash; set here too for a module with factory settings.
+	 */
+	{
+		const struct kv tp[] = {{K_TP_TIMEGRID_TP1, 1}, {K_TP_ANT_CABLEDELAY, 0}};
+
+		ret = gnss_valset(tp, ARRAY_SIZE(tp));
+		printk("gnss: timepulse on GPS time, cable delay 0: %s\n",
+		       ret == 1 ? "ok" : ret == 0 ? "NAK" : "timeout");
+	}
+	/* Galileo OSNMA in monitor mode (navigation does not require authenticated data);
+	 * TIM 3.01 does not know the key: NAK, harmless
+	 */
+	{
+		const struct kv os = {K_GAL_USE_OSNMA, 1};
+
+		ret = gnss_valset(&os, 1);
+		printk("gnss: Galileo OSNMA monitoring: %s\n",
+		       ret == 1 ? "ok" : ret == 0 ? "NAK (not supported)" : "timeout");
+	}
 	for (size_t i = 0; i < ARRAY_SIZE(out); i++) {
 		const struct kv kv = {out[i].key, out[i].rate};
 
@@ -248,6 +272,7 @@ static void gnss_cfg_thread(void)
 			set_tmode(a == 1 ? 1 : 0, 0, 0);
 		}
 		gnss_dbd_tick();
+		gnss_osnma_tick();
 		/* module restarted (power glitch) or never configured: TIM-TP stops */
 		if (gnss_gi.tim_tp != last_tp) {
 			last_tp = gnss_gi.tim_tp;

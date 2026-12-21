@@ -115,6 +115,17 @@ static void send_gnss_metrics(struct wbuf *w)
 		   "Receiver's own time accuracy estimate (NAV-TIMEUTC tAcc)");
 		wpr(w, "ntpnucleo_gnss_time_accuracy_seconds %.9f\n", (double)g->tacc_ns * 1e-9);
 	}
+	if (g->osnma_ms != 0 && k_uptime_get() - g->osnma_ms < 60000) {
+		mh(w, "gnss_osnma_authenticated_svs", "gauge", "Galileo satellites authenticated by OSNMA");
+		wpr(w, "ntpnucleo_gnss_osnma_authenticated_svs %u\n", g->osnma_auth_svs);
+		mh(w, "gnss_osnma_keys_valid", "gauge", "OSNMA Merkle root and public key valid (0-2)");
+		wpr(w, "ntpnucleo_gnss_osnma_keys_valid %u\n",
+		    (unsigned)g->osnma_merkle_ok + (unsigned)g->osnma_pubkey_ok);
+	}
+	if (g->tt_ms != 0 && k_uptime_get() - g->tt_ms < 60000) {
+		mh(w, "gnss_time_trusted", "gauge", "NAV-TIMETRUSTED trustedTimeValid");
+		wpr(w, "ntpnucleo_gnss_time_trusted %u\n", g->tt_valid ? 1U : 0U);
+	}
 	mh(w, "gnss_dbd_saves_total", "counter", "Navigation database dumps saved to flash");
 	wpr(w, "ntpnucleo_gnss_dbd_saves_total %u\n", g->dbd_saves);
 	mh(w, "gnss_dbd_bytes", "gauge", "Size of the last saved navigation database dump");
