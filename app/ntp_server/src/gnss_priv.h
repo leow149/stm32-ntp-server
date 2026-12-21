@@ -49,5 +49,11 @@ void gnss_send_ubx(uint8_t cls, uint8_t id, const uint8_t *pl, uint16_t len);
 int gnss_valset(const struct kv *kv, int n);   /* 1 ACK, 0 NAK, -1 timeout */
 int gnss_valget(uint32_t key, uint64_t *val);
 void gnss_cfg_start(void);
+/* surveyed position from the Nucleo's flash (ECEF cm); false if none */
+bool gnss_fixed_pos(int32_t *x, int32_t *y, int32_t *z, uint32_t *acc_01mm);
+/* navigation database backup (gnss_dbd.c) */
+void gnss_dbd_on_entry(const uint8_t *p, uint16_t len);
+void gnss_dbd_on_ack(const uint8_t *p, uint16_t len);
+void gnss_dbd_tick(void);
 
 #endif /* GNSS_PRIV_H_ */

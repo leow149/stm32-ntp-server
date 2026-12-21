@@ -22,6 +22,20 @@ static bool pos_load(struct pos_rec *r)
 	return storage_get(STORAGE_POS, r) == 0 && r->dur_s != 0U;
 }
 
+bool gnss_fixed_pos(int32_t *x, int32_t *y, int32_t *z, uint32_t *acc_01mm)
+{
+	struct pos_rec r;
+
+	if (!pos_load(&r)) {
+		return false;
+	}
+	*x = r.x;
+	*y = r.y;
+	*z = r.z;
+	*acc_01mm = r.acc_01mm;
+	return true;
+}
+
 static int pos_store(const struct pos_rec *r)
 {
 	static const struct pos_rec none;
@@ -174,6 +188,7 @@ static void gnss_cfg_thread(void)
 			       a == 1 ? "ok" : "FAILED");
 			set_tmode(a == 1 ? 1 : 0, 0, 0);
 		}
+		gnss_dbd_tick();
 		/* module restarted (power glitch) or never configured: TIM-TP stops */
 		if (gnss_gi.tim_tp != last_tp) {
 			last_tp = gnss_gi.tim_tp;

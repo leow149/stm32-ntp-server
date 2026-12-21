@@ -44,6 +44,11 @@ struct gnss_info {
 	uint32_t tacc_ns;          /* receiver's time accuracy estimate (NAV-TIMEUTC) */
 	bool tacc_valid;           /* validTOW and validUTC set */
 	int64_t tacc_ms;           /* uptime of the last NAV-TIMEUTC, 0 = never */
+	/* navigation database backup (gnss_dbd.c) */
+	uint32_t dbd_entries, dbd_bytes; /* last saved dump */
+	int64_t dbd_saved_ms;      /* uptime of the last save, 0 = none this boot */
+	uint32_t dbd_saves, dbd_restores;
+	uint32_t dbd_restored, dbd_rejected; /* entries of the last restore */
 };
 void gnss_get(struct gnss_info *out);
 void gnss_sky_get(uint8_t *cno, uint32_t *n);

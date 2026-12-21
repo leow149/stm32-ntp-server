@@ -115,6 +115,12 @@ static void send_gnss_metrics(struct wbuf *w)
 		   "Receiver's own time accuracy estimate (NAV-TIMEUTC tAcc)");
 		wpr(w, "ntpnucleo_gnss_time_accuracy_seconds %.9f\n", (double)g->tacc_ns * 1e-9);
 	}
+	mh(w, "gnss_dbd_saves_total", "counter", "Navigation database dumps saved to flash");
+	wpr(w, "ntpnucleo_gnss_dbd_saves_total %u\n", g->dbd_saves);
+	mh(w, "gnss_dbd_bytes", "gauge", "Size of the last saved navigation database dump");
+	wpr(w, "ntpnucleo_gnss_dbd_bytes %u\n", g->dbd_bytes);
+	mh(w, "gnss_dbd_restored_entries", "gauge", "Database entries accepted at the last restore");
+	wpr(w, "ntpnucleo_gnss_dbd_restored_entries %u\n", g->dbd_restored);
 	mh(w, "pps_qerr_seconds", "gauge", "TIM-TP quantisation error applied to the last PPS edge");
 	wpr(w, "ntpnucleo_pps_qerr_seconds %.12f\n", (double)web_snap.sv.qerr_ns / 1e9);
 	mh(w, "pps_qerr_applied_total", "counter", "PPS edges corrected by qErr");

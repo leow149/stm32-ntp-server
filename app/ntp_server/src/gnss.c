@@ -374,6 +374,8 @@ static void ubx_dispatch(uint8_t cls, uint8_t id, const uint8_t *p, uint16_t len
 	case 0x0A38: on_mon_rf(p, len); break;
 	case 0x2709: on_sec_sig(p, len); break;
 	case 0x0A04: on_mon_ver(p, len); break;
+	case 0x1380: gnss_dbd_on_entry(p, len); break;
+	case 0x1360: gnss_dbd_on_ack(p, len); break;
 	case 0x0501: case 0x0500:
 		if (len >= 2 && p[0] == ack_cls && p[1] == ack_id) {
 			ack_res = id == 0x01;

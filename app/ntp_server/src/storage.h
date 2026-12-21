@@ -12,5 +12,10 @@
 int storage_iid_get(uint8_t *secret, size_t len);
 int storage_get(uint8_t type, void *data);
 int storage_put(uint8_t type, const void *data);
+/* One blob (the latest one wins). get: -ENOENT none, -EIO corrupt. put: buf must have room
+ * for len rounded up to 32 bytes (cap); the padding is overwritten.
+ */
+int storage_blob_get(void *buf, size_t max, size_t *len);
+int storage_blob_put(void *buf, size_t len, size_t cap);
 
 #endif /* STORAGE_H_ */
