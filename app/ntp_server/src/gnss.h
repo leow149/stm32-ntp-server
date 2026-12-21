@@ -60,6 +60,10 @@ struct gnss_info {
 	uint32_t dbd_restored, dbd_rejected; /* entries of the last restore */
 };
 void gnss_get(struct gnss_info *out);
+/* the receiver reports valid UTC (NAV-TIMEUTC validTOW+validUTC, at most 2.5 s old) with a
+ * time accuracy below max_tacc_ns; *tacc_ns gets the reported accuracy (UINT32_MAX if none)
+ */
+bool gnss_time_ok(uint32_t max_tacc_ns, uint32_t *tacc_ns);
 void gnss_sky_get(uint8_t *cno, uint32_t *n);
 int gnss_qerr_for(uint32_t edge_ms, int32_t *qerr_ps, uint32_t *tow_ms);
 void gnss_survey_restart(void);

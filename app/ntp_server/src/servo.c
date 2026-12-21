@@ -42,6 +42,13 @@ static void publish(void)
 #define NS_PER_TICK (1e9 / TIM_HZ)
 #define STEP_NS     500000LL  /* step instead of slew above 0.5 ms */
 #define SLEW_NS     20000LL   /* one-off phase jump above 20 us */
+/* A pulse is used (to set, step or steer the clock) only while the receiver itself reports
+ * valid UTC with an accuracy below this. After a power cut the F10T got the time from the
+ * Nucleo (database restore, +/-100 ms) and emitted pulses off by up to 0.5 s before it had
+ * GNSS time; two runs of 3 "consistent" seconds stepped the clock by -172 and +118 ms
+ * (2026-12-21). GPS-only on TIM 3.02 reports about 4.4 us, so the limit is not tighter.
+ */
+#define RX_TACC_MAX_NS 100000U
 #define KP          0.3       /* ppb per ns of error */
 #define KI          0.03      /* ppb per ns per second */
 /* TIM-TP qErr correction: err_used = err_raw + QERR_SIGN * qErr. The sign was checked
@@ -59,6 +66,20 @@ static double integ_ppb; /* integral term, starts at the measured crystal offset
 static int set_rate(double ppb)
 {
 	return timebase_set_rate(ppb);
+}
+
+/* no usable PPS: steer the frequency from the temperature model (the NTP fallback steers
+ * instead once the holdover error estimate is too big)
+ */
+static void holdover_steer(bool stepped, const struct fallback_state *fbs)
+{
+	double f;
+
+	if (stepped && !fbs->active && tempco_predict(&f)) {
+		integ_ppb = f;
+		set_rate(f);
+		servo.rate_ppb = f;
+	}
 }
 
 static void servo_main(void)
@@ -93,18 +114,9 @@ static void servo_main(void)
 			took_over = false;
 		}
 		if (pps_get(&e, K_SECONDS(3)) != 0) {
-			double f;
-
 			have_prev = false;
 			pend_n = 0U;
-			/* holdover: steer the frequency from the temperature model (the NTP
-			 * fallback steers instead once the holdover error estimate is too big)
-			 */
-			if (stepped && !fbs.active && tempco_predict(&f)) {
-				integ_ppb = f;
-				set_rate(f);
-				servo.rate_ppb = f;
-			}
+			holdover_steer(stepped, &fbs);
 			printk("no PPS | fix=%d sats=%d | holdover %s, est. error %lld us\n",
 			       nmea_fix(), nmea_sats(), holdover_ok() ? "ok" : "expired",
 			       (long long)(servo.last_pps_ms ?
@@ -154,6 +166,21 @@ static void servo_main(void)
 			printk("PPS %u: waiting for valid RMC (fix=%d sats=%d)\n", cnt, nmea_fix(),
 			       nmea_sats());
 			continue;
+		}
+		{
+			uint32_t tacc;
+
+			if (!gnss_time_ok(RX_TACC_MAX_NS, &tacc)) {
+				pend_n = 0U;
+				if (servo.rx_invalid++ % 30U == 0U) {
+					printk("PPS %u: receiver time not valid (tAcc %lld ns): pulse "
+					       "ignored (%u so far)\n", cnt,
+					       tacc == UINT32_MAX ? -1LL : (long long)tacc,
+					       servo.rx_invalid);
+				}
+				holdover_steer(stepped, &fbs);
+				continue;
+			}
 		}
 		if (have_q) {
 			err += (int64_t)llround(QERR_SIGN * q_ns);

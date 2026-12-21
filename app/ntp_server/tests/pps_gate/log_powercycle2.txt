@@ -1,0 +1,247 @@
+utlier -462565400 ns ignored (2/3)
+[  30182]  epochs: timeout
+[  30183] PPS 30118: outlier 47629673 ns ignored (1/3)
+[  30183] gnss: output NAV-SAT every 2 epochs: timeout
+[  30184] PPS 30119: outlier 15010162 ns ignored (1/3)
+[  30185] PPS 30120: outlier 15027502 ns ignored (2/3)
+[  30185] gnss: output MON-RF every 4 epochs: timeout
+[  30186] PPS 30121: outlier -475677587 ns ignored (1/3)
+[  30186] gnss: output SEC-SIG every 4 epPPS 30122: outlier -475660240 ns ignored (2/3)
+[  30186] ochs: timeout
+[  30187] PPS 30123: outlier 29537722 ns ignored (1/3)
+[  30188] status: link up, IPv4 192.0.2.6, IPv6 2001:db8:0::c89 | servo stepped 1 locked 0 s, err -11 ns, rate -3738.5 ppb
+[  30188] gnss: output TIM-SVIN every 4 epochs: timeout
+[  30188] PPS 30124: outlier -465352699 ns ignored (1/3)
+[  30189] PPS 30125: outlier -465335363 ns ignored (2/3)
+[  30189] gnss: output NAV-TIMELS every 60 epochs: timeout
+[  30190] PPS 30126: outlier 43998699 ns ignored (1/3)
+[  30191] gnss: output NAV-TIMEUTC every PPS 30127: outlier 44016041 ns ignored (2/3)
+[  30191] 1 epochs: timeout
+[  30192] PPS 30128: outlier -450688952 ns ignored (1/3)
+[  30193] gnss: output SEC-OSNMA every 8 epochs: timeout
+[  30193] PPS 30129: outlier 54868206 ns ignored (1/3)
+[  30194] PPS 30130: outlier 54885548 ns ignored (2/3)
+[  30194] gnss: output NAV-TIMETRUSTED every 8 epochs: timeout
+[  30195] PPS 30131: outlier -435639315 ns ignored (1/3)
+[  30196] gnss: output NMEA GSV PPS 30132: outlier -435621957 ns ignored (2/3)
+[  30196] every 0 epochs: timeout
+[  30196] PPS 30133: outlier 69688179 ns ignored (1/3)
+[  30197] gnss: output NMEA GSA every 0 epochs: timeout
+[  30197] PPS 30134: outlier -424397027 ns ignored (1/3)
+[  30198] PPS 30135: outlier -424379684 ns ignored (2/3)
+[  30199] gnss: output NMEA GLL every 0 epochs: timeout
+[  30199] PPS 30136: outlier 85061899 ns ignored (1/3)
+[  30200] gnss: output NMEA VTG evPPS 30137: outlier 85079226 ns ignored (2/3)
+[  30200] ery 0 epochs: timeout
+[  30200] gnss: time mode in module: 0 (ok)
+[  30201] PPS 30138: outlier -409710778 ns ignored (1/3)
+[  30202] gnss: fixed position from flash (acc 35.71 m, survey 86400 s): FAILED
+[  30202] PPS 30139: outlier 95585360 ns ignored (1/3)
+[  30203] PPS 30140: outlier 95602719 ns ignored (2/3)
+[  30204] PPS 30141: outlier -395125045 ns ignored (1/3)
+[  30205] PPS 30142: outlier -395107678 ns ignored (2/3)
+[  30208] no PPS | fix=1 sats=2 | holdover expired, est. error 5 us
+[  30211] no PPS | fix=1 sats=2 | holdover expired, est. error 5 us
+[  30214] no PPS | fix=1 sats=2 | holdover expired, est. error 5 us
+[  30217] no PPS | fix=1 sats=2 | holdover expired, est. error 6 us
+[  30220] no PPS | fix=1 sats=2 | holdover expired, est. error 6 us
+[  30223] no PPS | fix=1 sats=2 | holdover expired, est. error 6 us
+[  30226] no PPS | fix=1 sats=2 | holdover expired, est. error 6 us
+[  30229] no PPS | fix=1 sats=2 | holdover expired, est. error 7 us
+[  30232] no PPS | fix=1 sats=2 | holdover expired, est. error 7 us
+[  30232] gnss: no TIM-TP for 30 s, configuring again
+[  30232] gnss: EXT TIM 3.02 (b7349d) / TIM 3.02
+[  30233] PPS 30143: outlier 171745058 ns ignored (1/3)
+[  30233] gnss: timepulse on GPS time, cable delay 0: timeout
+[  30233] PPS 30144: outlier 171762397 ns ignored (2/3)
+[  30234] PPS 30145: STEP by -171779750 ns to 1797866520 (UTC), rate -3738.5 ppb
+[  30235] gnss: Galileo OSNMA monitoring: timeout
+[  30235] PPS 30146: outlier 171805788 ns ignored (1/3)
+[  30236] gnss: output TIM-TP ePPS 30147: outlier 171840531 ns ignored (2/3)
+[  30236] very 1 epochs: timeout
+[  30237] PPS 30148: outlier -317891199 ns ignored (1/3)
+[  30238] gnss: output NAV-SAT every 2 epochs: timeout
+[  30238] PPS 30149: outlier 15082658 ns ignored (1/3)
+[  30239] PPS 30150: outlier 15100019 ns ignored (2/3)
+[  30239] gnss: output MON-RF every 4 epochs: timeout
+[  30240] PPS 30151: outlier -475692793 ns ignored (1/3)
+[  30241] gnss: output SEC-SIG every 4PPS 30152: outlier -475675434 ns ignored (2/3)
+[  30241]  epochs: timeout
+[  30241] ntp: rx 2466 tx 2466 (xleave 451) bad 0 unsync 5 limited 0 | rx ts hw 2466 sw 0 | tx ts hw 2466 late 2015, tx_corr 3949 ns, residual rms 120 ns max 178 ns, >1 ms 0
+[  30241] upstream: ptbtime1.ptb.de  192.53.103.108  st 1 off  -290034 us dly 18855 us li 0
+[  30241] upstream: ptbtime2.ptb.de  192.53.103.104  st 1 off  -290284 us dly 18486 us li 0
+[  30241] upstream: ptbtime3.ptb.de  192.53.103.103  st 1 off  -290958 us dly 20353 us li 0
+[  30241] upstream: de.pool.ntp.org  202.61.226.113  st 2 off  -290474 us dly 13181 us li 0
+[  30241] upstream: de.pool.ntp.org  144.76.167.162  st 2 off  -292075 us dly 12032 us li 0
+[  30241] upstream: 5 servers, median offset -290474 us (NTP - local), stratum 2 if used, leap 0, fallback ACTIVE
+[  30241] upstream: STEP -290829785 ns from NTP
+[  30242] PPS 30153: outlier 29507407 ns ignored (1/3)
+[  30242] gnss: output TIM-SVIN every 4 epochs: timeout
+[  30242] PPS 30154: outlier -465384512 ns ignored (1/3)
+[  30243] PPS 30155: outlier -465367185 ns ignored (2/3)
+[  30244] gnss: output NAV-TIMELS every 60 epochs: timeout
+[  30244] PPS 30156: outlier 43968393 ns ignored (1/3)
+[  30245] gnss: output NAV-TIMEUTC evePPS 30157: outlier 43985740 ns ignored (2/3)
+[  30245] ry 1 epochs: timeout
+[  30246] PPS 30158: outlier 258453638 ns ignored (1/3)
+[  30247] gnss: output SEC-OSNMA every 8 epochs: timeout
+[  30247] PPS 30159: outlier -235989485 ns ignored (1/3)
+[  30248] PPS 30160: outlier -235972134 ns ignored (2/3)
+[  30248] status: link up, IPv4 192.0.2.6, IPv6 2001:db8:0::c89 | servo stepped 1 locked 0 s, err -11 ns, rate -3738.5 ppb
+[  30248] gnss: output NAV-TIMETRUSTED every 8 epochs: timeout
+[  30249] PPS 30161: outlier 273502496 ns ignored (1/3)
+[  30250] gnss: output NMEA GSVPPS 30162: outlier 273519832 ns ignored (2/3)
+[  30250]  every 0 epochs: timeout
+[  30251] PPS 30163: outlier -221171001 ns ignored (1/3)
+[  30251] gnss: output NMEA GSA every 0 epochs: timeout
+[  30252] PPS 30164: outlier 284744082 ns ignored (1/3)
+[  30252] PPS 30165: outlier 284761410 ns ignored (2/3)
+[  30253] gnss: output NMEA GLL every 0 epochs: timeout
+[  30253] PPS 30166: outlier -205885763 ns ignored (1/3)
+[  30254] gnss: output NMEA VTG evPPS 30167: outlier -205868414 ns ignored (2/3)
+[  30254] ery 0 epochs: timeout
+[  30254] gnss: time mode in module: 0 (ok)
+[  30255] PPS 30168: outlier 299429830 ns ignored (1/3)
+[  30256] gnss: fixed position from flash (acc 35.71 m, survey 86400 s): FAILED
+[  30256] PPS 30169: outlier -195276028 ns ignored (1/3)
+[  30257] PPS 30170: outlier -195258695 ns ignored (2/3)
+[  30258] PPS 30171: outlier 314188756 ns ignored (1/3)
+[  30259] PPS 30172: outlier 314206107 ns ignored (2/3)
+[  30262] no PPS | fix=1 sats=2 | holdover expired, est. error 10 us
+[  30265] no PPS | fix=1 sats=2 | holdover expired, est. error 10 us
+[  30268] no PPS | fix=1 sats=2 | holdover expired, est. error 10 us
+[  30271] no PPS | fix=1 sats=2 | holdover expired, est. error 11 us
+[  30274] no PPS | fix=1 sats=2 | holdover expired, est. error 11 us
+[  30277] no PPS | fix=1 sats=2 | holdover expired, est. error 11 us
+[  30280] no PPS | fix=1 sats=2 | holdover expired, est. error 11 us
+[  30283] no PPS | fix=1 sats=2 | holdover expired, est. error 12 us
+[  30286] no PPS | fix=1 sats=2 | holdover expired, est. error 12 us
+[  30286] gnss: no TIM-TP for 30 s, configuring again
+[  30286] gnss: EXT TIM 3.02 (b7349d) / TIM 3.02
+[  30287] PPS 30173: outlier -117923977 ns ignored (1/3)
+[  30287] gnss: timepulse on GPS time, cable delay 0: timeout
+[  30288] PPS 30174: outlier -117906627 ns ignored (2/3)
+[  30289] PPS 30175: STEP by 117889274 ns to 1797866520 (UTC), rate -3738.5 ppb
+[  30289] gnss: Galileo OSNMA monitoring: timeout
+[  30289] PPS 30176: outlier -117863241 ns ignored (1/3)
+[  30290] gnss: output TIM-TP everyPPS 30177: outlier -117828499 ns ignored (2/3)
+[  30290]  1 epochs: timeout
+[  30291] PPS 30178: outlier 392352638 ns ignored (1/3)
+[  30292] gnss: output NAV-SAT every 2 epochs: timeout
+[  30292] PPS 30179: outlier 14994398 ns ignored (1/3)
+[  30293] PPS 30180: outlier 15011740 ns ignored (2/3)
+[  30293] gnss: output MON-RF every 4 epochs: timeout
+[  30294] PPS 30181: outlier -475692967 ns ignored (1/3)
+[  30295] gnss: output SEC-SIG every 4 ePPS 30182: outlier -475675629 ns ignored (2/3)
+[  30295] pochs: timeout
+[  30296] PPS 30183: outlier 29522341 ns ignored (1/3)
+[  30296] gnss: output TIM-SVIN every 4 epochs: timeout
+[  30297] PPS 30184: outlier -465368491 ns ignored (1/3)
+[  30298] PPS 30185: outlier -465351150 ns ignored (2/3)
+[  30298] gnss: output NAV-TIMELS every 60 epochs: timeout
+[  30298] PPS 30186: outlier 43982210 ns ignored (1/3)
+[  30299] gnss: output NAV-TIMEUTC everyPPS 30187: outlier 43999565 ns ignored (2/3)
+[  30299]  1 epochs: timeout
+[  30300] PPS 30188: outlier -450701812 ns ignored (1/3)
+[  30301] ntp: rx 2474 tx 2474 (xleave 453) bad 0 unsync 5 limited 0 | rx ts hw 2474 sw 0 | tx ts hw 2474 late 2021, tx_corr 3920 ns, residual rms 148 ns max -248 ns, >1 ms 0
+[  30301] gnss: output SEC-OSNMA every 8 epochs: timeout
+[  30301] PPS 30189: outlier 54854223 ns ignored (1/3)
+[  30302] PPS 30190: outlier 54871582 ns ignored (2/3)
+[  30302] gnss: output NAV-TIMETRUSTED every 8 epochs: timeout
+[  30303] PPS 30191: outlier -435654306 ns ignored (1/3)
+[  30304] gnss: output NMEA GSVPPS 30192: outlier -435636971 ns ignored (2/3)
+[  30304]  every 0 epochs: timeout
+[  30305] PPS 30193: outlier 69671483 ns ignored (1/3)
+[  30305] gnss: output NMEA GSA every 0 epochs: timeout
+[  30305] upstream: ptbtime1.ptb.de  192.53.103.108  st 1 off  -117154 us dly 18619 us li 0
+[  30305] upstream: ptbtime2.ptb.de  192.53.103.104  st 1 off  -117089 us dly 18802 us li 0
+[  30305] upstream: ptbtime3.ptb.de  192.53.103.103  st 1 off  -117952 us dly 20296 us li 0
+[  30305] upstream: de.pool.ntp.org  202.61.226.113  st 2 off  -117719 us dly 12244 us li 0
+[  30306] upstream: de.pool.ntp.org  144.76.167.162  st 2 off  -119246 us dly 11659 us li 0
+[  30306] upstream: 5 servers, median offset -117719 us (NTP - local), stratum 2 if used, leap 0, fallback ACTIVE
+[  30306] PPS 30194: outlier -424409395 ns ignored (1/3)
+[  30307] PPS 30195: outlier -424392045 ns ignored (2/3)
+[  30307] gnss: output NMEA GLL every 0 epochs: timeout
+[  30307] PPS 30196: outlier 85049233 ns ignored (1/3)
+[  30308] status: link up, IPv4 192.0.2.6, IPv6 2001:db8:0::c89 | servo stepped 1 locked 0 s, err -11 ns, rate -248766.4 ppb
+[  30308] gnss: output NMEA VTG ePPS 30197: outlier 85066582 ns ignored (2/3)
+[  30308] very 0 epochs: timeout
+[  30308] gnss: time mode in module: 0 (ok)
+[  30309] PPS 30198: outlier -409722816 ns ignored (1/3)
+[  30310] gnss: fixed position from flash (acc 35.71 m, survey 86400 s): FAILED
+[  30310] PPS 30199: outlier 95236651 ns ignored (1/3)
+[  30311] PPS 30200: outlier 95254005 ns ignored (2/3)
+[  30312] PPS 30201: outlier -395843091 ns ignored (1/3)
+[  30313] PPS 30202: outlier -395825753 ns ignored (2/3)
+[  30316] no PPS | fix=1 sats=2 | holdover expired, est. error 15 us
+[  30319] no PPS | fix=1 sats=2 | holdover expired, est. error 15 us
+[  30322] no PPS | fix=1 sats=2 | holdover expired, est. error 15 us
+[  30325] no PPS | fix=1 sats=2 | holdover expired, est. error 16 us
+[  30328] no PPS | fix=1 sats=2 | holdover expired, est. error 16 us
+[  30330] PPS 30203: outlier -342467367 ns ignored (1/3)
+[  30333] no PPS | fix=1 sats=2 | holdover expired, est. error 16 us
+[  30335] PPS 30204: outlier 493361322 ns ignored (1/3)
+[  30336] PPS 30205: outlier 247445921 ns ignored (1/3)
+[  30339] no PPS | fix=0 sats=0 | holdover expired, est. error 17 us
+[  30340] gnss: no TIM-TP for 30 s, configuring again
+[  30340] gnss: EXT TIM 3.02 (b7349d) / TIM 3.02
+[  30340] gnss: timepulse on GPS time, cable delay 0: ok
+[  30340] gnss: Galileo OSNMA monitoring: ok
+[  30340] gnss: output TIM-TP every 1 epochs: ok
+[  30340] gnss: output NAV-SAT every 2 epochs: ok
+[  30340] gnss: output MON-RF every 4 epochs: ok
+[  30340] gnss: output SEC-SIG every 4 epochs: ok
+[  30340] gnss: output TIM-SVIN every 4 epochs: ok
+[  30340] gnss: output NAV-TIMELS every 60 epochs: ok
+[  30340] gnss: output NAV-TIMEUTC every 1 epochs: ok
+[  30340] gnss: output SEC-OSNMA every 8 epochs: ok
+[  30340] gnss: output NAV-TIMETRUSTED every 8 epochs: ok
+[  30340] gnss: output NMEA GSV every 0 epochs: ok
+[  30340] gnss: output NMEA GSA every 0 epochs: ok
+[  30340] gnss: output NMEA GLL every 0 epochs: ok
+[  30340] gnss: output NMEA VTG every 0 epochs: ok
+[  30340] gnss: time mode in module: 0 (ok)
+[  30340] gnss: fixed position from flash (acc 35.71 m, survey 86400 s): ok
+[  30342] no PPS | fix=0 sats=0 | holdover expired, est. error 17 us
+[  30345] no PPS | fix=0 sats=0 | holdover expired, est. error 17 us
+[  30348] no PPS | fix=0 sats=0 | holdover expired, est. error 18 us
+[  30351] no PPS | fix=1 sats=2 | holdover expired, est. error 18 us
+[  30353] PPS 30206: outlier 106810287 ns ignored (1/3)
+[  30354] PPS 30207: outlier 106565199 ns ignored (2/3)
+[  30355] PPS 30208: STEP by -106320122 ns to 1797866728 (UTC), rate -3738.5 ppb
+[  30356] PPS 30209: PPS back, taking over from the NTP fallback
+[  30356] PPS 30209: err  -8956 ns  rate    -783.0 ppb  xtal +3.658 ppm  fix=1 sats=3
+[  30357] PPS 30210: err  -6198 ns  rate   -1424.5 ppb  xtal +3.658 ppm  fix=1 sats=3
+[  30358] PPS 30211: err  -3904 ns  rate   -1995.6 ppb  xtal +3.658 ppm  fix=1 sats=3
+[  30359] PPS 30212: err  -2192 ns  rate   -2443.4 ppb  xtal +3.651 ppm  fix=1 sats=3
+[  30360] PPS 30213: err   -920 ns  rate   -2797.4 ppb  xtal +3.673 ppm  fix=1 sats=3
+[  30361] PPS 30214: err    -13 ns  rate   -3069.1 ppb  xtal +3.680 ppm  fix=1 sats=2
+[  30361] ntp: rx 2481 tx 2481 (xleave 456) bad 0 unsync 5 limited 0 | rx ts hw 2481 sw 0 | tx ts hw 2481 late 2025, tx_corr 3919 ns, residual rms 92 ns max -144 ns, >1 ms 0
+[  30362] PPS 30215: err   +632 ns  rate   -3281.6 ppb  xtal +3.655 ppm  fix=1 sats=2
+[  30363] PPS 30216: err  +1044 ns  rate   -3436.5 ppb  xtal +3.673 ppm  fix=1 sats=2
+[  30364] PPS 30217: err  +1326 ns  rate   -3560.9 ppb  xtal +3.669 ppm  fix=1 sats=2
+[  30365] PPS 30218: err  +1450 ns  rate   -3641.6 ppb  xtal +3.655 ppm  fix=1 sats=2
+[  30366] PPS 30219: err  +1509 ns  rate   -3704.6 ppb  xtal +3.669 ppm  fix=1 sats=2
+[  30367] PPS 30220: err  +1520 ns  rate   -3753.5 ppb  xtal +3.676 ppm  fix=1 sats=2
+[  30368] status: link up, IPv4 192.0.2.6, IPv6 2001:db8:0::c89 | servo stepped 1 locked 12 s, err 1520 ns, rate -3753.5 ppb
+[  30368] PPS 30221: err  +1460 ns  rate   -3779.3 ppb  xtal +3.658 ppm  fix=1 sats=2
+[  30369] PPS 30222: err  +1367 ns  rate   -3792.4 ppb  xtal +3.673 ppm  fix=1 sats=2
+[  30370] upstream: ptbtime1.ptb.de  192.53.103.108  st 1 off     +847 us dly 17913 us li 0
+[  30370] upstream: ptbtime2.ptb.de  192.53.103.104  st 1 off    +1334 us dly 18754 us li 0
+[  30370] upstream: ptbtime3.ptb.de  192.53.103.103  st 1 off     +389 us dly 20265 us li 0
+[  30370] upstream: de.pool.ntp.org  202.61.226.113  st 2 off     +918 us dly 12534 us li 0
+[  30370] upstream: de.pool.ntp.org  144.76.167.162  st 2 off     -825 us dly 11855 us li 0
+[  30370] upstream: 5 servers, median offset +389 us (NTP - local), stratum 2 if used, leap 0, fallback ACTIVE
+[  30370] PPS 30223: err  +1278 ns  rate   -3804.0 ppb  xtal +3.655 ppm  fix=1 sats=2
+[  30371] PPS 30224: err  +1155 ns  rate   -3801.8 ppb  xtal +3.665 ppm  fix=1 sats=3
+[  30372] PPS 30225: err  +1039 ns  rate   -3798.1 ppb  xtal +3.647 ppm  fix=1 sats=2
+[  30373] PPS 30226: err   +922 ns  rate   -3790.7 ppb  xtal +3.662 ppm  fix=1 sats=2
+[  30374] PPS 30227: err   +829 ns  rate   -3787.7 ppb  xtal +3.647 ppm  fix=1 sats=2
+[  30375] PPS 30228: err   +706 ns  rate   -3771.9 ppb  xtal +3.658 ppm  fix=1 sats=2
+[  30376] PPS 30229: err   +636 ns  rate   -3770.0 ppb  xtal +3.647 ppm  fix=1 sats=2
+[  30377] PPS 30230: err   +536 ns  rate   -3756.1 ppb  xtal +3.662 ppm  fix=1 sats=2
+[  30378] PPS 30231: err   +456 ns  rate   -3745.8 ppb  xtal +3.647 ppm  fix=1 sats=2
+[  30379] PPS 30232: err   +402 ns  rate   -3741.6 ppb  xtal +3.658 ppm  fix=1 sats=2
+[  30380] PPS 30233: err   +343 ns  rate   -3734.2 ppb  xtal +3.640 ppm  fix=1 sats=3
+[  30381] PPS 30234: err   +288 ns  rate   -3726.4 ppb  xtal +3.658 ppm  fix=1 sats=3
+[  30382] PPS 30235: err   +214 ns  rate   -3710.6 ppb  xtal +3.640 ppm  fix=1 sats=3

@@ -38,6 +38,7 @@ struct srv {
 	uint32_t nseq, used_seq;
 	uint32_t root_dly_us;   /* the server's own root delay */
 	uint8_t n, idx, stratum, li;
+	uint32_t gen;           /* timebase_steps() the samples were measured under */
 	bool ok;                /* last query answered (for logging changes) */
 	int64_t last_ok_ms;
 };
@@ -132,6 +133,12 @@ static int query(int sock, struct srv *s)
 	/* drain stale replies */
 	while (zsock_recv(sock, rsp, sizeof(rsp), ZSOCK_MSG_DONTWAIT) > 0) {
 	}
+	/* a clock step (PPS logic, phase jump or the fallback itself) between t1 and t4 makes
+	 * the sample meaningless; samples from before a step refer to the old clock
+	 * (2026-12-21: samples from before a PPS step were combined after it: a -291 ms step)
+	 */
+	uint32_t gen = timebase_steps();
+
 	t1 = timebase_now_ns() + ntp_tx_corr_ns();
 	t1_ntp = timebase_ntp_from_ns(t1);
 	sys_put_be64(t1_ntp, &pkt[40]);
@@ -160,6 +167,14 @@ static int query(int sock, struct srv *s)
 	if (n < 48 || (rsp[0] & 0x7) != 4 || rsp[1] == 0U || rsp[1] > 15U ||
 	    (rsp[0] >> 6) == 3U || sys_get_be64(&rsp[24]) != t1_ntp) {
 		return -EINVAL;
+	}
+	if (timebase_steps() != gen) {
+		return -EAGAIN;
+	}
+	if (s->gen != gen) {
+		s->n = 0U;              /* older samples were measured before a step */
+		s->used_seq = s->nseq;
+		s->gen = gen;
 	}
 	t2 = timebase_ntp_to_ns(sys_get_be64(&rsp[32]));
 	t3 = timebase_ntp_to_ns(sys_get_be64(&rsp[40]));
@@ -248,8 +263,9 @@ static void combine(void)
 		struct srv *s = &srvs[i];
 		int b = best_idx(s);
 
-		if (s->n == 0U || k_uptime_get() - s->last_ok_ms > 4 * POLL_S * 1000) {
-			continue;
+		if (s->n == 0U || k_uptime_get() - s->last_ok_ms > 4 * POLL_S * 1000 ||
+		    s->gen != timebase_steps()) {
+			continue;       /* nothing measured since the last clock step */
 		}
 		offs[cnt++] = s->off[b];
 		/* steering uses each sample once (RFC 5905 clock filter): a best sample that was

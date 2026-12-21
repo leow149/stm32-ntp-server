@@ -632,6 +632,24 @@ uint32_t tp_tow_offset_s(void)
 	}
 }
 
+bool gnss_time_ok(uint32_t max_tacc_ns, uint32_t *tacc_ns)
+{
+	bool ok = false;
+	uint32_t t = UINT32_MAX;
+	int64_t now = k_uptime_get();
+
+	K_SPINLOCK(&gnss_lock) {
+		if (gnss_gi.tacc_ms != 0 && now - gnss_gi.tacc_ms <= 2500 && gnss_gi.tacc_valid) {
+			t = gnss_gi.tacc_ns;
+			ok = t < max_tacc_ns;
+		}
+	}
+	if (tacc_ns != NULL) {
+		*tacc_ns = t;
+	}
+	return ok;
+}
+
 void gnss_get(struct gnss_info *out)
 {
 	k_spinlock_key_t k = k_spin_lock(&gnss_lock);

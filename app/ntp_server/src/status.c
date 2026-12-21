@@ -135,9 +135,9 @@ void send_status(struct wbuf *w)
 	bool first = true;
 
 	wpr(w, "{\"now\":%lld,\"uptime_s\":%lld,\"reset_cause\":%u,\"zephyr\":\"%s\","
-	    "\"image\":\"%s\",\"outliers\":%u,",
+	    "\"image\":\"%s\",\"outliers\":%u,\"rx_invalid\":%u,",
 	    s->now_unix, s->uptime_s, health_reset_cause(), KERNEL_VERSION_STRING, fwupdate_image(),
-	    web_snap.sv.outliers);
+	    web_snap.sv.outliers, web_snap.sv.rx_invalid);
 	wpr(w, "\"ref\":{\"sync\":%s,\"stratum\":%u,\"refid\":\"%s\",\"li\":%u,\"disp_us\":%u},",
 	    s->ref.sync ? "true" : "false", s->ref.stratum, s->refid, s->ref.li, s->ref.disp_us);
 	wpr(w, "\"servo\":{\"stepped\":%s,\"locked_s\":%u,\"err_ns\":%lld,\"rate_ppb\":%.1f,"

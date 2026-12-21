@@ -502,7 +502,7 @@ function render(s) {
     ["Firmware", `image ${esc(s.image)} · Zephyr ${esc(s.zephyr)} · updates over SMP/UDP 1337 (MCUboot)`],
     ["Temperature model", `${tc.neff} effective minute samples${tc.loaded ? " (seeded from flash)" : ""} · f(T) = ${tc.theta[0].toFixed(1)} ${sgn(tc.theta[1], a => a.toFixed(2))}·(T−40) ${sgn(tc.theta[2], a => a.toFixed(3))}·(T−40)² ppb · holdover sigma ${tc.sigma_ppb.toFixed(1)} ppb`],
     ["Upstream bias", tc.bias_ns !== null ? `${sgn(tc.bias_ns, a => fmtNs(a))} learnt vs GPS, removed while the NTP fallback steers` : "not learnt yet (needs 5 min of PPS lock)"],
-    ["PPS outliers", `${s.outliers} single seconds dropped (inconsistent label)`],
+    ["PPS outliers", `${s.outliers} single seconds dropped (inconsistent label), ${s.rx_invalid ?? 0} ignored (receiver time not valid)`],
   ];
   $("det").innerHTML = rows.map(r => `<tr><td style="width:180px;color:var(--text2)">${r[0]}</td><td>${r[1]}</td></tr>`).join("");
 }

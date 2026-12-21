@@ -15,6 +15,7 @@ struct servo_state {
 	double xtal_ppm;        /* measured crystal offset */
 	uint32_t steps, jumps;  /* clock steps and phase jumps since boot */
 	uint32_t outliers;      /* PPS seconds dropped as outliers */
+	uint32_t rx_invalid;    /* PPS seconds ignored: receiver time not valid (gate below) */
 	float qerr_ns;          /* TIM-TP quantisation error applied to the last PPS */
 	uint32_t qerr_applied, qerr_missing, tow_mismatch;
 	float rms_used, rms_plus, rms_minus; /* last stats window: err as used, err +/- qErr */

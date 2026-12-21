@@ -250,6 +250,8 @@ void send_metrics(struct wbuf *w)
 	wpr(w, "ntpnucleo_clock_phase_jumps_total %u\n", web_snap.sv.jumps);
 	mh(w, "pps_outliers_total", "counter", "PPS seconds dropped as outliers (inconsistent single seconds)");
 	wpr(w, "ntpnucleo_pps_outliers_total %u\n", web_snap.sv.outliers);
+	mh(w, "pps_rx_invalid_total", "counter", "PPS seconds ignored because the receiver time was not valid");
+	wpr(w, "ntpnucleo_pps_rx_invalid_total %u\n", web_snap.sv.rx_invalid);
 	mh(w, "pps_offset_seconds", "gauge", "Last PPS phase error (clock - GPS)");
 	wpr(w, "ntpnucleo_pps_offset_seconds %.9f\n", web_snap.sv.last_err_ns / 1e9);
 	if (s->have_min) {
