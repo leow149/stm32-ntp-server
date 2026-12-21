@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 #define GNSS_MAXSV 48
 /* Survey-in before fixed-position mode. The F10T's survey accuracy is the spread of the
@@ -58,5 +59,17 @@ void gnss_survey_restart(void);
 bool gnss_leap(int8_t *change, int32_t *to_event_s);
 uint32_t tp_tow_offset_s(void);
 void gnss_start(void);
+
+/* network UART bridge (uart_bridge.c): raw access to the module */
+void gnss_tap_enable(bool on);                  /* copy every received byte to the tap */
+uint32_t gnss_tap_get(uint8_t *buf, uint32_t max);
+uint32_t gnss_tap_overruns(void);
+void gnss_uart_write(const uint8_t *buf, size_t len);
+int gnss_uart_set_baud(uint32_t baud);
+uint32_t gnss_uart_baud(void);
+/* stop/resume this firmware's own module traffic (configuration, database backup);
+ * true once the configuration thread has stopped; resuming configures the module again
+ */
+bool gnss_bridge_pause(bool on);
 
 #endif /* GNSS_H_ */

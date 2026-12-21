@@ -12,6 +12,7 @@
  *   leap.c     leap second announcement (GNSS NAV-TIMELS, upstream vote) and execution
  *   reference.c  which reference the server announces (GPS, holdover, upstream, none)
  *   ntp.c      NTP server (HW timestamps, interleaved mode) serving the PTP clock
+ *   uart_bridge.c  network access to the GPS UART (TCP 2217, key login), tools/uart_bridge.py
  *   web.c      HTTP dashboard/metrics/JSON (status.c, metrics.c, history.c, webbuf.c)
  *   health.c   watchdog + thread heartbeats, reset cause, fatal error handler
  *   fwupdate.c MCUboot image info, confirm/revert;  netcfg.c service ULA, RS, DNS-SD
@@ -28,6 +29,8 @@
 #include "servo.h"
 #include "gnss.h"
 #include "tempco.h"
+
+void uart_bridge_start(void);
 #include "ntp.h"
 #include "web.h"
 #include "upstream.h"
@@ -50,6 +53,7 @@ int main(void)
 	ntp_start();
 	web_start();
 	upstream_start();
+	uart_bridge_start();
 
 	while (true) {
 		bool healthy;

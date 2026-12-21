@@ -8,6 +8,7 @@
 #include "storage.h"
 
 static volatile bool restart_req;
+static atomic_t pause_req, paused;
 
 /* ---- surveyed position in flash (storage.c record STORAGE_POS) ---- */
 struct pos_rec {
@@ -76,6 +77,54 @@ static void set_tmode(int m, float acc_m, uint32_t dur)
 	k_spin_unlock(&gnss_lock, k);
 }
 
+static bool poll_ver(void)
+{
+	k_sem_reset(&gnss_ver_sem);
+	gnss_send_ubx(0x0A, 0x04, NULL, 0);
+	return k_sem_take(&gnss_ver_sem, K_MSEC(1500)) == 0;
+}
+
+/* The module answers at another baud rate: factory default (38400) after a firmware update or
+ * with a new module, or whatever a bridge session left. Switch it to GNSS_BAUD in RAM only.
+ */
+static bool find_baud(void)
+{
+	static const uint32_t rates[] = {38400U, 9600U, 230400U, 460800U, 921600U};
+	const struct kv kv = {K_UART1_BAUDRATE, GNSS_BAUD};
+
+	for (size_t i = 0; i < ARRAY_SIZE(rates); i++) {
+		health_beat(HB_GNSS);
+		if (gnss_uart_set_baud(rates[i]) != 0 || !poll_ver()) {
+			continue;
+		}
+		(void)gnss_valset(&kv, 1); /* the ACK may already come at the new rate */
+		k_sleep(K_MSEC(100));
+		(void)gnss_uart_set_baud(GNSS_BAUD);
+		k_sleep(K_MSEC(100));
+		bool ok = poll_ver();
+
+		printk("gnss: module answered at %u baud, switched to %u (RAM): %s\n", rates[i],
+		       GNSS_BAUD, ok ? "ok" : "FAILED");
+		if (ok) {
+			return true;
+		}
+	}
+	(void)gnss_uart_set_baud(GNSS_BAUD);
+	return false;
+}
+
+bool gnss_bridge_pause(bool on)
+{
+	atomic_set(&pause_req, on ? 1 : 0);
+	if (!on) {
+		return true;
+	}
+	for (int i = 0; i < 100 && atomic_get(&paused) == 0; i++) {
+		k_sleep(K_MSEC(100)); /* a configure() in progress finishes first */
+	}
+	return atomic_get(&paused) != 0;
+}
+
 static void configure(void)
 {
 	static const struct { uint32_t key; uint8_t rate; const char *name; } out[] = {
@@ -91,10 +140,8 @@ static void configure(void)
 	uint64_t mode = 0;
 	int ret;
 
-	k_sem_reset(&gnss_ver_sem);
-	gnss_send_ubx(0x0A, 0x04, NULL, 0);
-	if (k_sem_take(&gnss_ver_sem, K_MSEC(1500)) != 0) {
-		printk("gnss: no answer to MON-VER poll: is F10T RX wired to D1?\n");
+	if (!poll_ver() && !find_baud()) {
+		printk("gnss: no answer to MON-VER poll at any baud rate: is F10T RX wired to D1?\n");
 		K_SPINLOCK(&gnss_lock) {
 			gnss_gi.tx_ok = false;
 		}
@@ -154,6 +201,18 @@ static void gnss_cfg_thread(void)
 	configure();
 	while (true) {
 		health_beat(HB_GNSS);
+		if (atomic_get(&pause_req) != 0) {
+			atomic_set(&paused, 1);
+			k_sleep(K_MSEC(200));
+			last_tp_change = k_uptime_get();
+			continue;
+		}
+		if (atomic_get(&paused) != 0) {
+			atomic_set(&paused, 0);
+			printk("gnss: bridge session over, configuring the module again\n");
+			configure();
+			last_tp_change = k_uptime_get();
+		}
 		if (k_sem_take(&gnss_svin_done_sem, K_SECONDS(1)) == 0) {
 			struct pos_rec r;
 			k_spinlock_key_t k = k_spin_lock(&gnss_lock);

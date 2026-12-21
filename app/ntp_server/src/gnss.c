@@ -47,6 +47,64 @@ RING_BUF_DECLARE(rx_rb, 2048);
 static K_SEM_DEFINE(rx_sem, 0, 1);
 static uint32_t rx_overrun;
 
+/* ---- tap for the network UART bridge (uart_bridge.c) ---- */
+RING_BUF_DECLARE(tap_rb, 4096);
+static atomic_t tap_on;
+static uint32_t tap_overrun;
+static K_MUTEX_DEFINE(tx_lock);
+static uint32_t cur_baud = 115200U;
+
+void gnss_tap_enable(bool on)
+{
+	if (on) {
+		ring_buf_reset(&tap_rb);
+		tap_overrun = 0U;
+	}
+	atomic_set(&tap_on, on ? 1 : 0);
+}
+
+uint32_t gnss_tap_get(uint8_t *buf, uint32_t max)
+{
+	return ring_buf_get(&tap_rb, buf, max);
+}
+
+uint32_t gnss_tap_overruns(void)
+{
+	return tap_overrun;
+}
+
+void gnss_uart_write(const uint8_t *buf, size_t len)
+{
+	k_mutex_lock(&tx_lock, K_FOREVER);
+	for (size_t i = 0; i < len; i++) {
+		uart_poll_out(gps, buf[i]);
+	}
+	k_mutex_unlock(&tx_lock);
+}
+
+int gnss_uart_set_baud(uint32_t baud)
+{
+	struct uart_config cfg;
+	int ret = uart_config_get(gps, &cfg);
+
+	if (ret == 0) {
+		cfg.baudrate = baud;
+		k_mutex_lock(&tx_lock, K_FOREVER);
+		ret = uart_configure(gps, &cfg);
+		k_mutex_unlock(&tx_lock);
+	}
+	if (ret == 0) {
+		cur_baud = baud;
+		uart_irq_rx_enable(gps); /* the reconfiguration may clear it */
+	}
+	return ret;
+}
+
+uint32_t gnss_uart_baud(void)
+{
+	return cur_baud;
+}
+
 static void uart_cb(const struct device *dev, void *ud)
 {
 	uint8_t buf[32];
@@ -87,6 +145,7 @@ void gnss_send_ubx(uint8_t cls, uint8_t id, const uint8_t *pl, uint16_t len)
 		a += pl[i];
 		b += a;
 	}
+	k_mutex_lock(&tx_lock, K_FOREVER);
 	for (int i = 0; i < 6; i++) {
 		uart_poll_out(gps, h[i]);
 	}
@@ -95,6 +154,7 @@ void gnss_send_ubx(uint8_t cls, uint8_t id, const uint8_t *pl, uint16_t len)
 	}
 	uart_poll_out(gps, a);
 	uart_poll_out(gps, b);
+	k_mutex_unlock(&tx_lock);
 }
 
 static int key_size(uint32_t key)
@@ -414,14 +474,21 @@ static void gnss_rx_thread(void)
 	static char line[100];
 	size_t ln = 0, fn = 0, need = 0;
 	enum { IDLE, NMEA, SYNC2, HDR, BODY } st = IDLE;
-	uint8_t c;
+	uint8_t c, chunk[64];
+	uint32_t nchunk;
 
 	uart_irq_callback_user_data_set(gps, uart_cb, NULL);
 	uart_irq_rx_enable(gps);
 	while (true) {
 		health_beat(HB_GNSS_RX);
 		k_sem_take(&rx_sem, K_MSEC(500));
-		while (ring_buf_get(&rx_rb, &c, 1) == 1) {
+		while ((nchunk = ring_buf_get(&rx_rb, chunk, sizeof(chunk))) > 0) {
+		if (atomic_get(&tap_on) != 0 &&
+		    ring_buf_put(&tap_rb, chunk, nchunk) < nchunk) {
+			tap_overrun++;
+		}
+		for (uint32_t k = 0; k < nchunk; k++) {
+			c = chunk[k];
 			switch (st) {
 			case IDLE:
 				if (c == '$') {
@@ -478,6 +545,7 @@ static void gnss_rx_thread(void)
 				break;
 			}
 			}
+		}
 		}
 	}
 }

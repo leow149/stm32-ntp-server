@@ -31,6 +31,8 @@
 #define K_TMODE_FIXED_ACC 0x4003000fU
 #define K_TMODE_SVIN_DUR  0x40030010U
 #define K_TMODE_SVIN_ACC  0x40030011U
+#define K_UART1_BAUDRATE  0x40520001U
+#define GNSS_BAUD         115200U
 
 struct kv {
 	uint32_t key;
