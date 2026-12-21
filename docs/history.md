@@ -13,10 +13,13 @@ file keeps the reasons.
   by receiver", then erase retries); others have reported the same. After the update the module's flash
   settings are at factory defaults (UART1 38400; the firmware recovers the baud rate) and the stored
   navigation database is incompatible.
-- **Galileo and BeiDou gone:** after updating a module shipped with TIM 3.01, it tracks only GPS and
-  SBAS. Configuration (all keys at defaults), RF front end (MON-SPAN, IF settings) and missing almanac
-  (a Galileo almanac injected with MGA-GAL-ALM is accepted but never shows up in NAV-ORB) were ruled out.
-  Open with u-blox.
+- **Galileo and BeiDou gone, then Galileo back:** after updating a module shipped with TIM 3.01, it
+  tracked only GPS and SBAS. Configuration (all keys at defaults), RF front end (MON-SPAN, IF settings)
+  and missing almanac (a Galileo almanac injected with MGA-GAL-ALM is accepted but never shows up in
+  NAV-ORB) were ruled out. About 8 hours after the cold start Galileo appeared and was used (receiver time
+  accuracy 66 ns instead of about 4.4 us with GPS only); a hardware reset (CFG-RST 0x0000) two hours
+  earlier may or may not have helped. BeiDou is still missing; open with u-blox. Lesson: give the receiver
+  a day after a firmware update before calling a constellation broken.
 
 ## Wrong time after a receiver power cycle (December 2026)
 

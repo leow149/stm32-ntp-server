@@ -171,10 +171,11 @@ On the author's board, with the antenna at a window (4-11 satellites, C/N0 mostl
 ## Known limits
 
 - **NEO-F10T with TIM 3.02 (originally shipped with TIM 3.01):** after the receiver firmware update the
-  author's module tracks only GPS and SBAS, no Galileo or BeiDou, although it reports them as enabled.
-  Timing is unaffected (the PPS comes from GPS), OSNMA cannot authenticate without Galileo. Under
-  investigation with u-blox. TIM 3.02 also moves the timepulse to the Galileo time grid by default; the
-  firmware sets it back to GPS.
+  author's module tracked only GPS and SBAS for about 8 hours, although it reported Galileo and BeiDou as
+  enabled. Galileo then came back without any configuration change; BeiDou is still missing (open with
+  u-blox). Expect a long cold start after the update. Timing is unaffected (the PPS comes from GPS); OSNMA
+  needs Galileo. TIM 3.02 also moves the timepulse to the Galileo time grid by default; the firmware sets
+  it back to GPS.
 - History graphs live in RAM and start empty after every reboot.
 - The die temperature is only a proxy for the crystal's temperature (same board, different part).
 
