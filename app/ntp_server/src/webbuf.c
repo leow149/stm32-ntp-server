@@ -59,20 +59,31 @@ void wput(struct wbuf *w, const void *d, size_t len)
 	}
 }
 
+/* Formats straight into the output buffer; if the text does not fit in what is left, sends the
+ * buffer and formats again. One call can write up to sizeof(w->b) - 1 characters. More than that
+ * closes the connection: a visibly broken page is better than silently cut JSON. */
 void wpr(struct wbuf *w, const char *fmt, ...)
 {
-	char tmp[256];
-	va_list ap;
-	int n;
+	while (!w->err) {
+		size_t room = sizeof(w->b) - w->n; /* never 0: wput() sends a full buffer */
+		va_list ap;
+		int n;
 
-	va_start(ap, fmt);
-	n = vsnprintk(tmp, sizeof(tmp), fmt, ap);
-	va_end(ap);
-	if (n > 0) {
-		wput(w, tmp, MIN((size_t)n, sizeof(tmp) - 1));
+		va_start(ap, fmt);
+		n = vsnprintk(w->b + w->n, room, fmt, ap);
+		va_end(ap);
+		if (n >= 0 && (size_t)n < room) {
+			w->n += (size_t)n;
+			return;
+		}
+		if (n < 0 || w->n == 0U) {
+			printk("web: output of %d characters does not fit\n", n);
+			w->err = true;
+			return;
+		}
+		wflush(w);
 	}
 }
-
 
 void take_snap(struct snap *s)
 {
